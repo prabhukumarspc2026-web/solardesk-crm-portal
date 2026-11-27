@@ -80,7 +80,7 @@
 .launch-breakdown .launch-due strong{color:#075e56;font-size:13px}
 .launch-breakdown p small{color:#718397;font-size:9px;font-weight:400}
 .launch-renewal{color:#718397;font-size:10px;line-height:1.5}
-.pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:16px;max-width:1120px;margin:auto}
+.pricing-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch;gap:16px;max-width:1120px;margin:auto}
 .pricing-card{position:relative;display:flex;flex-direction:column;padding:23px;border:1px solid #e3eaf0;border-radius:13px;background:#fff}
 .pricing-card.pricing-featured{border:2px solid #168b83;box-shadow:0 8px 26px #148d7b16}
 .pricing-card .recommended-badge{position:absolute;top:-11px;right:17px;background:#168b83;color:#fff}
@@ -130,9 +130,6 @@
  .launch-offer{grid-template-columns:1fr 1fr}
  .launch-offer>.btn{grid-column:1/-1;justify-self:start}
  .pricing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
- .pricing-card:last-child{grid-column:1/-1}
- .pricing-card:last-child .pricing-audience{min-height:0}
- .pricing-card:last-child ul{grid-template-columns:repeat(2,minmax(0,1fr))}
  .public-contact{align-items:flex-start;flex-direction:column}
  .public-contact-actions{justify-content:flex-start}
  .contact-setup-note{text-align:left}
@@ -158,8 +155,6 @@
  .workflow-grid h3{margin-top:13px}
  .public-features{grid-template-columns:1fr;gap:26px}
  .pricing-grid{grid-template-columns:1fr;max-width:480px}
- .pricing-card:last-child{grid-column:auto}
- .pricing-card:last-child ul{grid-template-columns:1fr}
  .pricing-details-grid{grid-template-columns:1fr;gap:8px}
  .launch-offer{grid-template-columns:1fr;padding:20px}
  .launch-offer>.btn{grid-column:auto}
