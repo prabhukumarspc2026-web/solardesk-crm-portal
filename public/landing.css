@@ -4,9 +4,9 @@
 .public-brand{display:inline-flex;align-items:center;flex:none}
 .public-brand img{display:block;width:178px;height:auto}
 .public-nav nav,.public-nav-actions{display:flex;align-items:center;gap:28px}
-.public-nav nav a,.public-login-link,.public-footer button{font-size:13px;font-weight:600;color:#52677f;text-decoration:none}
-.public-nav nav a:hover,.public-login-link:hover,.public-footer button:hover{color:#168b83}
-.public-login-link,.public-footer button{padding:9px 0;border:0;background:transparent}
+.public-nav nav a,.public-login-link{font-size:13px;font-weight:600;color:#52677f;text-decoration:none}
+.public-nav nav a:hover,.public-login-link:hover{color:#168b83}
+.public-login-link{padding:9px 0;border:0;background:transparent}
 .public-nav-actions{gap:20px}
 .public-phone-link{color:#168b83;font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap}
 .demo-topbar-call{position:static;right:auto;bottom:auto;order:99;margin-left:4px}
@@ -115,9 +115,6 @@
 .contact-option{border-color:#ffffff55!important;background:transparent!important;color:#fff!important}
 .contact-option:hover{background:#ffffff16!important}
 .contact-setup-note{width:100%;margin:2px 0 0;color:#afc0d1;text-align:right;font-size:10px;line-height:1.6}
-.public-footer{display:flex;align-items:center;gap:22px;min-height:78px;padding:15px clamp(22px,6vw,88px);background:#fff}
-.public-footer .public-brand img{width:145px}
-.public-footer>span{flex:1;color:#8694a4;font-size:10px}
 .demo-banner-actions{display:flex;align-items:center;gap:14px}
 .demo-contact-link{color:#795d25;font-size:10px;font-weight:700;text-decoration:underline}
 .login-home-link{align-self:flex-start;margin:0 0 14px;padding:0;border:0;background:transparent;color:#168b83;font-size:12px;font-weight:700}
@@ -139,9 +136,9 @@
  .topbar{position:relative!important}
  .topbar-right{position:absolute!important;top:12px!important;right:16px!important;width:auto!important;margin-left:0!important}
  .public-brand img{width:130px}
- .public-nav nav{display:none}
- .public-nav-actions{position:relative;flex:1 1 100%;gap:8px;justify-content:flex-end}
- .public-phone-link{position:absolute;right:0;bottom:calc(100% + 17px);font-size:10px}
+ .public-nav nav{order:2;flex:1 1 100%;justify-content:flex-start;gap:18px;overflow-x:auto;padding:6px 0;white-space:nowrap}
+ .public-nav-actions{position:relative;order:3;flex:1 1 100%;gap:8px;justify-content:flex-end}
+ .public-phone-link{position:static;font-size:10px}
  .demo-topbar-call{position:static;right:auto;bottom:auto;font-size:10px}
  .public-nav-actions>.btn{padding:8px 9px;font-size:10px}
  .public-login-link{font-size:11px}
@@ -163,9 +160,6 @@
  .public-contact-actions{justify-content:flex-start}
  .public-contact-actions .btn{flex:1 1 155px}
  .contact-setup-note{flex-basis:100%}
- .public-footer{flex-wrap:wrap;gap:8px 16px;padding:17px 22px}
- .public-footer>span{flex-basis:calc(100% - 150px);text-align:right}
- .public-footer>button{margin-left:auto}
  .demo-banner{align-items:flex-start;flex-wrap:wrap;padding:9px 16px}
  .demo-banner>span{flex-basis:calc(100% - 120px)}
  .demo-banner-actions{order:3;flex-basis:100%}

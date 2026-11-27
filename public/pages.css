@@ -1,0 +1,121 @@
+.public-info-page {
+  min-height: calc(100vh - 150px);
+  background: linear-gradient(135deg, #fff 20%, #f4f8fc 100%);
+}
+
+.public-info-page .public-section-heading {
+  max-width: 760px;
+}
+
+.public-info-page .public-info-title {
+  margin: 14px 0;
+  color: var(--brand-navy);
+  font-size: clamp(34px, 4vw, 52px);
+  line-height: 1.15;
+  letter-spacing: -1.7px;
+}
+
+.public-info-page .public-info-intro {
+  max-width: 690px;
+  margin: 0 auto;
+  color: #708196;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.public-info-card-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 1120px;
+}
+
+.public-info-card-grid--features {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 920px;
+}
+
+.public-info-card-grid article {
+  min-height: 190px;
+  padding: 25px;
+  border: 1px solid #e5ebf1;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.public-info-card-grid h3 {
+  margin: 18px 0 8px;
+  color: #1b3653;
+  font-size: 16px;
+}
+
+.public-info-card-grid p {
+  margin: 0;
+  color: #75869a;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.public-info-card-grid a {
+  color: #168b83;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.public-info-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 38px auto 0;
+}
+
+.public-info-card-grid .hidden {
+  display: none;
+}
+
+.public-info-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px clamp(22px, 6vw, 88px);
+  background: #111827;
+  color: #9ca3af;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: normal;
+  letter-spacing: .01em;
+}
+
+.public-info-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.public-info-footer a:hover {
+  color: #fff;
+}
+
+.public-info-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+@media (max-width: 700px) {
+  .public-info-card-grid,
+  .public-info-card-grid--features {
+    grid-template-columns: 1fr;
+    max-width: 480px;
+  }
+
+  .public-info-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .public-info-footer nav {
+    gap: 12px 18px;
+  }
+}

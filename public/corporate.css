@@ -38,8 +38,7 @@ body {
 }
 
 .public-nav nav a,
-.public-login-link,
-.public-footer button {
+.public-login-link {
   color: #4f5f70;
   font-weight: 600;
   letter-spacing: .01em;
@@ -154,9 +153,13 @@ body {
   border-bottom-color: #edf0f2;
 }
 
-.public-section h2,
-.public-contact h2 {
+.public-section h2 {
   color: var(--brand-navy);
+  letter-spacing: -1.5px;
+}
+
+.public-contact h2 {
+  color: #fff;
   letter-spacing: -1.5px;
 }
 
@@ -231,11 +234,115 @@ body {
 }
 
 .public-contact {
-  background: linear-gradient(120deg, #0b2137, #14334d);
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: linear-gradient(120deg, var(--brand-navy-deep), var(--brand-blue));
 }
 
 .public-contact .public-eyebrow {
   color: #cbb985;
+}
+
+.public-contact-actions .btn.primary {
+  border-color: var(--solar-yellow);
+  background: var(--solar-yellow);
+  color: var(--brand-navy-deep);
+  font-weight: 700;
+}
+
+.public-contact-actions .btn.primary:hover {
+  border-color: var(--solar-yellow-hover);
+  background: var(--solar-yellow-hover);
+  color: var(--brand-navy-deep);
+}
+
+.public-footer {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 40px;
+  min-height: 0;
+  padding: 24px clamp(22px, 2vw, 40px) 28px;
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: #111827;
+  color: #fff;
+}
+
+.public-footer-column {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.public-footer-column > h2,
+.public-footer-contact-item > h2 {
+  margin: 0;
+  font-family: inherit;
+  color: #f9fafb;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: normal;
+  letter-spacing: .01em;
+}
+
+.public-footer-links > a,
+.public-footer-contact-value {
+  color: #9ca3af;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: normal;
+  letter-spacing: .01em;
+  text-decoration: none;
+  transition: color .16s ease;
+}
+
+.public-footer-links > a:hover,
+.public-footer-contact-value:hover {
+  color: #fff;
+}
+
+.public-footer-links > a:focus-visible,
+.public-footer-contact-value:focus-visible,
+.public-footer-brand:focus-visible {
+  outline: 2px solid var(--solar-yellow);
+  outline-offset: 4px;
+}
+
+.public-footer-brand {
+  display: block;
+  width: 150px;
+  height: 60px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.public-footer-brand img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.public-footer-contact {
+  display: grid;
+  gap: 26px;
+  margin-top: 26px;
+}
+
+.public-footer-links {
+  display: grid;
+  gap: 18px;
+  margin-top: 26px;
+}
+
+.public-footer-contact-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
 }
 
 /* CRM application */
@@ -881,5 +988,21 @@ body {
 
   .demo-plan-quick-option {
     flex-basis: 138px;
+  }
+
+  .public-footer {
+    gap: 24px;
+    min-height: 0;
+    padding: 24px 22px 28px;
+  }
+
+  .public-footer-contact {
+    margin-top: 20px;
+  }
+}
+
+@media (max-width: 700px) {
+  .public-footer {
+    grid-template-columns: 1fr;
   }
 }
