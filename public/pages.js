@@ -1,26 +1,6 @@
 const email = String(window.SOLARCRM_SALES_EMAIL || '').trim();
 const salesPhone = String(window.SOLARCRM_SALES_PHONE || '').replace(/\D/g, '');
 const booking = String(window.SOLARCRM_DEMO_BOOKING_URL || '').trim();
-document.querySelectorAll('.public-nav-toggle').forEach(button => {
-  const menu = document.getElementById(button.getAttribute('aria-controls'));
-  if (!menu) return;
-  const closeMenu = () => {
-    button.setAttribute('aria-expanded', 'false');
-    menu.classList.remove('is-open');
-  };
-  button.addEventListener('click', () => {
-    const expanded = button.getAttribute('aria-expanded') === 'true';
-    button.setAttribute('aria-expanded', String(!expanded));
-    menu.classList.toggle('is-open', !expanded);
-  });
-  menu.querySelectorAll('a').forEach(link => link.addEventListener('click', closeMenu));
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      closeMenu();
-      button.focus();
-    }
-  });
-});
 const validEmail = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email);
 const validPhone = salesPhone.length >= 10 && salesPhone.length <= 15;
 let validBooking = false;

@@ -1844,14 +1844,6 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeGlo
 $('#page-content').addEventListener('click',event=>{if(event.target.closest('[data-remove-quotation-logo]'))saveQuotationLogo('').catch(error=>toast(error.message||'Unable to remove the quotation logo.',true))});
 $('#page-content').addEventListener('change',async event=>{const packageInput=event.target.closest('[data-import-solar-packages]');if(packageInput){const file=packageInput.files?.[0];packageInput.value='';try{await importSolarPackagesCsv(file)}catch(error){toast(error.message||'Unable to import solar packages.',true)}return}const priceBookInput=event.target.closest('[data-import-pricebook]');if(priceBookInput){const file=priceBookInput.files?.[0];priceBookInput.value='';try{await importPriceBookCsv(file)}catch(error){toast(error.message||'Unable to import customer prices.',true)}return}const input=event.target.closest('[data-quotation-logo-file]');if(!input)return;const file=input.files?.[0];input.value='';try{await uploadQuotationLogo(file)}catch(error){toast(error.message||'Unable to save the quotation logo.',true)}});
 const config=window.SOLARCRM_FIREBASE_CONFIG||{};
-document.querySelectorAll('.public-nav-toggle').forEach(button=>{
- const menu=document.getElementById(button.getAttribute('aria-controls'));
- if(!menu)return;
- const closeMenu=()=>{button.setAttribute('aria-expanded','false');menu.classList.remove('is-open')};
- button.addEventListener('click',()=>{const expanded=button.getAttribute('aria-expanded')==='true';button.setAttribute('aria-expanded',String(!expanded));menu.classList.toggle('is-open',!expanded)});
- menu.querySelectorAll('a').forEach(link=>link.addEventListener('click',closeMenu));
- menu.addEventListener('keydown',event=>{if(event.key==='Escape'){closeMenu();button.focus()}});
-});
 function openLogin(){
  $('#public-site').classList.add('hidden');$('#login').classList.remove('hidden');$('#login-error').textContent='';
  if(!(config.apiKey&&config.authDomain&&config.projectId&&config.appId)){$('#login-form').classList.add('hidden');$('#google-login').classList.add('hidden');$('#login-error').textContent='Team sign-in is not configured yet. You can still explore the sample demo below.';return}
