@@ -16,16 +16,21 @@
   <section id="public-site" class="public-site hidden">
     <header class="public-nav">
       <a class="public-brand" href="./" aria-label="My Solar Desk home"><img src="./my-solar-desk-logo.png" alt="My Solar Desk"></a>
-      <nav aria-label="Main navigation">
-        <a href="#how-it-works">How it works</a>
-        <a href="#features">Features</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#contact">Contact</a>
-      </nav>
-      <div class="public-nav-actions">
-        <a class="btn subtle public-phone-link" data-contact-phone></a>
-        <button class="public-login-link" type="button" data-login-open>Log in</button>
-        <a class="btn primary" href="?demo=1">Try live demo <span aria-hidden="true">→</span></a>
+      <button class="public-nav-toggle" type="button" aria-expanded="false" aria-controls="public-nav-menu">
+        <span aria-hidden="true">☰</span> Menu
+      </button>
+      <div class="public-nav-menu" id="public-nav-menu">
+        <nav aria-label="Main navigation">
+          <a href="#how-it-works">How it works</a>
+          <a href="#features">Features</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#contact">Contact</a>
+        </nav>
+        <div class="public-nav-actions">
+          <a class="btn subtle public-phone-link" data-contact-phone></a>
+          <button class="public-login-link" type="button" data-login-open>Log in</button>
+          <a class="btn primary" href="?demo=1">Try live demo <span aria-hidden="true">→</span></a>
+        </div>
       </div>
     </header>
     <main>
