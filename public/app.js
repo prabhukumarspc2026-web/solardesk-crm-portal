@@ -140,7 +140,8 @@ const uid=()=>currentUser?.uid||currentUser?.id;
 const tenantId=()=>isDemo||superAdmin()?(db.workspace?.id||''):(currentUser?.tenantId||'');
 const canonicalRole=role=>({admin:'business_owner',manager:'sales_manager',sales:'sales_executive'})[role]||role;
 const normalizeUser=user=>({...user,role:canonicalRole(user.role)});
-const workspacePlan=()=>PLAN_LIMITS[db.workspace?.plan]||PLAN_LIMITS.starter;
+const normalizePlanId=plan=>plan==='scale'?'growth':plan;
+const workspacePlan=()=>PLAN_LIMITS[normalizePlanId(db.workspace?.plan)]||PLAN_LIMITS.starter;
 const planHasFeature=feature=>superAdmin()||workspacePlan().features.includes(feature);
 const featureMinimumPlan=feature=>TIER_FEATURES[feature]||'starter';
 const planSeatLimit=()=>workspacePlan().seats;
@@ -299,7 +300,7 @@ async function getAllDocuments(buildQuery){
  }while(cursor);
  return rows.map(snapshot=>({id:snapshot.id,...snapshot.data()}))
 }
-async function fetchWorkspaces(){const {collection,query}=fb.api;const rows=await getAllDocuments((collectionFn,queryFn,clauses)=>queryFn(collectionFn(fb.store,'tenantDirectory'),...clauses));db.workspaces=rows.map(({id,name,plan,active,activeUserCount})=>({id,name,plan,active,activeUserCount}));db.workspaces.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')))}
+async function fetchWorkspaces(){const {collection,query}=fb.api;const rows=await getAllDocuments((collectionFn,queryFn,clauses)=>queryFn(collectionFn(fb.store,'tenantDirectory'),...clauses));db.workspaces=rows.map(({id,name,plan,active,activeUserCount})=>({id,name,plan:normalizePlanId(plan),active,activeUserCount}));db.workspaces.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')))}
 async function ensureDefaultSolarKits(){
   const canManage=canManageSolarKits();
   if(canManage){
@@ -339,7 +340,7 @@ async function ensureDefaultQuotationConfigurations(){
 async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())throw Error('Select a company workspace before loading its data.');const {collection,query,where,doc,getDoc}=fb.api,assigned=!elevated();
  const workspaceSnapshot=await getDoc(doc(fb.store,'workspaces',tenantId()));
  if(!workspaceSnapshot.exists()||!superAdmin()&&workspaceSnapshot.data().active!==true)throw Error('Your company workspace is missing or inactive. Ask the administrator to complete workspace setup.');
- const workspace={id:workspaceSnapshot.id,...workspaceSnapshot.data()};
+ const workspace={id:workspaceSnapshot.id,...workspaceSnapshot.data(),plan:normalizePlanId(workspaceSnapshot.data().plan)};
  if(!PLAN_LIMITS[workspace.plan])throw Error('The company workspace has an invalid subscription tier. Ask the administrator to correct it.');
  db.workspace=workspace;
  const baseCols=['leads','followups','quotations','salesOrders','installations','surveys','catalog','solarKits','history',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)];
@@ -406,7 +407,7 @@ async function upsertUser(profile,id){const team=currentPage==='salesTeam'?'sale
   if(!workspaceSnapshot.exists())throw Error('Company workspace was not found.');
   const saved=userSnapshot.exists()?userSnapshot.data():null,wasActive=saved?.active===true,willBeActive=profile.active===true;
   const nextCount=num(workspaceSnapshot.data().activeUserCount)+(willBeActive&&!wasActive?1:!willBeActive&&wasActive?-1:0);
-  if(!superAdmin()&&willBeActive&&!wasActive&&num(workspaceSnapshot.data().activeUserCount)>=PLAN_LIMITS[workspaceSnapshot.data().plan]?.seats)throw Error(`This ${workspacePlan().name} plan includes ${planSeatLimit()} active users. Deactivate an account or upgrade the plan before adding another user.`);
+  if(!superAdmin()&&willBeActive&&!wasActive&&num(workspaceSnapshot.data().activeUserCount)>=PLAN_LIMITS[normalizePlanId(workspaceSnapshot.data().plan)]?.seats)throw Error(`This ${workspacePlan().name} plan includes ${planSeatLimit()} active users. Deactivate an account or upgrade the plan before adding another user.`);
   if(nextCount!==num(workspaceSnapshot.data().activeUserCount)){const action=willBeActive?'activate':'deactivate',updatedAt=stamp();transaction.update(workspaceRef,{activeUserCount:nextCount,updatedAt});transaction.update(directoryRef,{activeUserCount:nextCount,updatedAt});transaction.set(seatChangeRef,{userId:id,action,updatedAt})}
   transaction.set(userRef,{...profile,tenantId:tenantId()},{merge:true})
  })
