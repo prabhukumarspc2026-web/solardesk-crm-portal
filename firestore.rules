@@ -75,16 +75,69 @@ service cloud.firestore {
     }
 
     function seatLimit(plan) {
-      return plan == 'starter' ? 3 : plan == 'business' ? 5 : plan == 'scale' ? 15 : 0;
+      return plan == 'free' ? 1
+        : plan == 'starter' ? 3
+        : plan == 'business' ? 5
+        : plan in ['growth', 'scale'] ? 2147483647
+        : 0;
+    }
+
+    function roleLimit(plan, targetRole) {
+      let normalizedRole = canonicalRole(targetRole);
+      return plan in ['growth', 'scale'] ? 2147483647
+        : normalizedRole == 'business_owner' ? 1
+        : plan == 'starter' && normalizedRole in ['sales_manager', 'project_manager'] ? 1
+        : plan == 'business' && normalizedRole in ['sales_executive', 'project_executive'] ? 2
+        : 0;
+    }
+
+    function activeRoleCount(tenant, targetRole) {
+      return get(workspacePath(tenant)).data.activeRoleCounts[canonicalRole(targetRole)];
+    }
+
+    function expectedRoleCount(tenant, targetRole) {
+      let memberPath = /databases/$(database)/documents/users/$(getAfter(seatChangePath(tenant)).data.userId);
+      let wasActive = exists(memberPath) && get(memberPath).data.active == true;
+      let oldRole = exists(memberPath) ? canonicalRole(get(memberPath).data.role) : '';
+      let member = getAfter(memberPath).data;
+      let isActive = member.active == true;
+      let newRole = canonicalRole(member.role);
+      return activeRoleCount(tenant, targetRole)
+        + (isActive && newRole == canonicalRole(targetRole) ? 1 : 0)
+        - (wasActive && oldRole == canonicalRole(targetRole) ? 1 : 0);
+    }
+
+    function roleCountsMatchSeatChange(tenant) {
+      let counts = getAfter(workspacePath(tenant)).data.activeRoleCounts;
+      return counts is map
+        && counts.keys().hasOnly([
+          'business_owner', 'sales_manager', 'sales_executive',
+          'project_manager', 'project_executive'
+        ])
+        && counts.business_owner is int
+        && counts.sales_manager is int
+        && counts.sales_executive is int
+        && counts.project_manager is int
+        && counts.project_executive is int
+        && counts.business_owner == expectedRoleCount(tenant, 'business_owner')
+        && counts.sales_manager == expectedRoleCount(tenant, 'sales_manager')
+        && counts.sales_executive == expectedRoleCount(tenant, 'sales_executive')
+        && counts.project_manager == expectedRoleCount(tenant, 'project_manager')
+        && counts.project_executive == expectedRoleCount(tenant, 'project_executive')
     }
 
     function planAllows(feature) {
       return isSuperAdmin()
-        || feature in ['leads', 'followups', 'surveys', 'quotations', 'installations']
-        || (workspace().plan in ['business', 'scale']
-          && feature in ['payments', 'subsidies', 'loans'])
-        || (workspace().plan == 'scale'
-          && feature in ['inventory', 'stockMovements', 'reports', 'afterSales', 'amcs', 'serviceTickets']);
+        || feature in ['leads', 'followups', 'quotations']
+        || (workspace().plan in ['business', 'growth', 'scale']
+          && feature in [
+            'surveys', 'installations', 'payments', 'subsidies', 'loans',
+            'reports'
+          ])
+        || (workspace().plan in ['growth', 'scale']
+          && feature in [
+            'inventory', 'stockMovements', 'afterSales', 'amcs', 'serviceTickets'
+          ]);
     }
 
     function featureForCollection(collection) {
@@ -158,6 +211,8 @@ service cloud.firestore {
         && data.email is string
         && data.role in ['business_owner', 'sales_manager', 'sales_executive', 'project_manager', 'project_executive']
         && data.active is bool
+        && (!data.keys().hasAny(['seatLimitDeactivated'])
+          || data.seatLimitDeactivated is bool)
         && data.tenantId == currentTenant();
     }
 
@@ -183,38 +238,52 @@ service cloud.firestore {
         && data.email is string
         && data.role in ['business_owner', 'sales_manager', 'sales_executive', 'project_manager', 'project_executive']
         && data.active is bool
+        && (!data.keys().hasAny(['seatLimitDeactivated'])
+          || data.seatLimitDeactivated is bool)
         && data.tenantId is string
         && exists(workspacePath(data.tenantId));
     }
 
     function validNewWorkspace(data, workspaceId) {
       return isSuperAdmin()
-        && data.keys().hasAll(['name', 'plan', 'active', 'activeUserCount', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'plan', 'active', 'activeUserCount', 'updatedAt'])
+        && data.keys().hasAll(['name', 'plan', 'active', 'activeUserCount', 'activeRoleCounts', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'plan', 'active', 'activeUserCount', 'activeRoleCounts', 'updatedAt'])
         && data.name is string
         && data.name.size() > 0
         && data.name.size() <= 120
-        && data.plan in ['starter', 'business', 'scale']
+        && data.plan in ['free', 'starter', 'business', 'growth', 'scale']
         && data.active == true
         && data.activeUserCount == 1
+        && data.activeRoleCounts is map
+        && data.activeRoleCounts.keys().hasOnly([
+          'business_owner', 'sales_manager', 'sales_executive',
+          'project_manager', 'project_executive'
+        ])
+        && data.activeRoleCounts.business_owner == 1
+        && data.activeRoleCounts.sales_manager == 0
+        && data.activeRoleCounts.sales_executive == 0
+        && data.activeRoleCounts.project_manager == 0
+        && data.activeRoleCounts.project_executive == 0
         && data.updatedAt is string
         && existsAfter(directoryPath(workspaceId))
         && getAfter(directoryPath(workspaceId)).data.name == data.name
         && getAfter(directoryPath(workspaceId)).data.plan == data.plan
         && getAfter(directoryPath(workspaceId)).data.active == data.active
-        && getAfter(directoryPath(workspaceId)).data.activeUserCount == data.activeUserCount;
+        && getAfter(directoryPath(workspaceId)).data.activeUserCount == data.activeUserCount
+        && getAfter(directoryPath(workspaceId)).data.activeRoleCounts == data.activeRoleCounts;
     }
 
     function validNewDirectory(data, workspaceId) {
       let tenantWorkspace = getAfter(workspacePath(workspaceId)).data;
       return isSuperAdmin()
-        && data.keys().hasAll(['name', 'plan', 'active', 'activeUserCount', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'plan', 'active', 'activeUserCount', 'updatedAt'])
+        && data.keys().hasAll(['name', 'plan', 'active', 'activeUserCount', 'activeRoleCounts', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'plan', 'active', 'activeUserCount', 'activeRoleCounts', 'updatedAt'])
         && existsAfter(workspacePath(workspaceId))
         && data.name == tenantWorkspace.name
         && data.plan == tenantWorkspace.plan
         && data.active == tenantWorkspace.active
         && data.activeUserCount == tenantWorkspace.activeUserCount
+        && data.activeRoleCounts == tenantWorkspace.activeRoleCounts
         && data.updatedAt is string;
     }
 
@@ -226,45 +295,58 @@ service cloud.firestore {
         && data.plan == tenantWorkspace.plan
         && data.active == tenantWorkspace.active
         && data.activeUserCount == tenantWorkspace.activeUserCount
+        && data.activeRoleCounts == tenantWorkspace.activeRoleCounts
         && data.updatedAt is string;
     }
 
     function validDirectorySeatUpdate(data, workspaceId) {
       let tenantWorkspace = getAfter(workspacePath(workspaceId)).data;
       return (isSuperAdmin()
-          && data.diff(resource.data).affectedKeys().hasOnly(['activeUserCount', 'updatedAt'])
+          && data.diff(resource.data).affectedKeys().hasOnly(['activeUserCount', 'activeRoleCounts', 'updatedAt'])
           && data.name == tenantWorkspace.name
           && data.plan == tenantWorkspace.plan
           && data.active == tenantWorkspace.active
           && data.activeUserCount == tenantWorkspace.activeUserCount
+          && data.activeRoleCounts == tenantWorkspace.activeRoleCounts
           && data.updatedAt is string)
         || (hasActiveProfile()
           && currentTenant() == workspaceId
           && isManagerOrAdmin()
-          && data.diff(resource.data).affectedKeys().hasOnly(['activeUserCount', 'updatedAt'])
+          && data.diff(resource.data).affectedKeys().hasOnly(['activeUserCount', 'activeRoleCounts', 'updatedAt'])
           && data.name == tenantWorkspace.name
           && data.plan == tenantWorkspace.plan
           && data.active == tenantWorkspace.active
           && data.activeUserCount == tenantWorkspace.activeUserCount
+          && data.activeRoleCounts == tenantWorkspace.activeRoleCounts
           && data.updatedAt is string);
     }
 
-    function validUserSeatChange() {
+    function validUserSeatChange(tenant) {
       let oldActive = resource.data.active == true;
       let newActive = request.resource.data.active == true;
-      let countBefore = get(workspacePath(currentTenant())).data.activeUserCount;
-      let countAfter = getAfter(workspacePath(currentTenant())).data.activeUserCount;
-      return oldActive == newActive
-        || (countAfter == countBefore + (newActive ? 1 : -1)
-          && (!newActive || countAfter <= seatLimit(getAfter(workspacePath(currentTenant())).data.plan)));
+      let oldRole = canonicalRole(resource.data.role);
+      let newRole = canonicalRole(request.resource.data.role);
+      let countBefore = get(workspacePath(tenant)).data.activeUserCount;
+      let countAfter = getAfter(workspacePath(tenant)).data.activeUserCount;
+      return (oldActive == newActive && (!oldActive || oldRole == newRole))
+        || (countAfter == countBefore + (newActive && !oldActive ? 1 : (!newActive && oldActive ? -1 : 0))
+          && (!newActive || countAfter <= seatLimit(getAfter(workspacePath(tenant)).data.plan))
+          && roleCountsMatchSeatChange(tenant)
+          && (!newActive || (oldActive && oldRole == newRole)
+            || getAfter(workspacePath(tenant)).data.activeRoleCounts[newRole]
+              <= roleLimit(getAfter(workspacePath(tenant)).data.plan, newRole)));
     }
 
-    function validNewUserSeat() {
-      let countBefore = get(workspacePath(currentTenant())).data.activeUserCount;
-      let countAfter = getAfter(workspacePath(currentTenant())).data.activeUserCount;
+    function validNewUserSeat(tenant) {
+      let countBefore = get(workspacePath(tenant)).data.activeUserCount;
+      let countAfter = getAfter(workspacePath(tenant)).data.activeUserCount;
       return request.resource.data.active != true
         || (countAfter == countBefore + 1
-          && countAfter <= seatLimit(getAfter(workspacePath(currentTenant())).data.plan));
+          && countAfter <= seatLimit(getAfter(workspacePath(tenant)).data.plan)
+          && getAfter(workspacePath(tenant)).data.activeRoleCounts[canonicalRole(request.resource.data.role)]
+            == activeRoleCount(tenant, request.resource.data.role) + 1
+          && getAfter(workspacePath(tenant)).data.activeRoleCounts[canonicalRole(request.resource.data.role)]
+            <= roleLimit(getAfter(workspacePath(tenant)).data.plan, request.resource.data.role));
     }
 
     function validWorkspaceSeatUpdate(tenant) {
@@ -272,19 +354,35 @@ service cloud.firestore {
       let memberPath = /databases/$(database)/documents/users/$(seatChange.userId);
       let wasActive = exists(memberPath) && get(memberPath).data.active == true;
       let isActive = existsAfter(memberPath) && getAfter(memberPath).data.active == true;
+      let oldRole = exists(memberPath) ? canonicalRole(get(memberPath).data.role) : '';
       let countChange = isActive && !wasActive ? 1 : (!isActive && wasActive ? -1 : 0);
       let member = getAfter(memberPath).data;
+      let roleChange = wasActive && isActive && oldRole != canonicalRole(member.role);
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['activeUserCount', 'updatedAt'])
+          .hasOnly(['activeUserCount', 'activeRoleCounts', 'updatedAt'])
         && request.resource.data.activeUserCount == resource.data.activeUserCount + countChange
         && getAfter(directoryPath(tenant)).data.activeUserCount == request.resource.data.activeUserCount
-        && countChange != 0
+        && getAfter(directoryPath(tenant)).data.activeRoleCounts == request.resource.data.activeRoleCounts
+        && (countChange != 0 || roleChange)
         && seatChange.userId is string
         && ((seatChange.action == 'activate' && !wasActive && isActive)
-          || (seatChange.action == 'deactivate' && wasActive && !isActive))
+          || (seatChange.action == 'deactivate' && wasActive && !isActive)
+          || (seatChange.action == 'change-role' && roleChange))
         && member.tenantId == tenant
-        && canManageRole(member.role)
+        && (isSuperAdmin() || canManageRole(member.role))
+        && roleCountsMatchSeatChange(tenant)
         && (!isActive || request.resource.data.activeUserCount <= seatLimit(request.resource.data.plan));
+    }
+
+    function validSuperAdminWorkspaceSubscriptionUpdate() {
+      return isSuperAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['plan', 'active', 'updatedAt'])
+        && request.resource.data.name == resource.data.name
+        && request.resource.data.activeUserCount == resource.data.activeUserCount
+        && request.resource.data.plan in ['free', 'starter', 'business', 'growth', 'scale']
+        && request.resource.data.active is bool
+        && request.resource.data.updatedAt is string;
     }
 
     function validWorkspaceQuotationLogoUpdate(workspaceId) {
@@ -305,15 +403,18 @@ service cloud.firestore {
       let wasActive = exists(memberPath) && get(memberPath).data.active == true;
       let isActive = existsAfter(memberPath) && getAfter(memberPath).data.active == true;
       let member = getAfter(memberPath).data;
+      let oldRole = exists(memberPath) ? canonicalRole(get(memberPath).data.role) : '';
+      let newRole = canonicalRole(member.role);
       return data.keys().hasOnly(['userId', 'action', 'updatedAt'])
         && data.userId is string
-        && data.action in ['activate', 'deactivate']
+        && data.action in ['activate', 'deactivate', 'change-role']
         && data.updatedAt is string
         && existsAfter(memberPath)
         && member.tenantId == tenant
-        && canManageRole(member.role)
+        && (isSuperAdmin() || canManageRole(member.role))
         && ((data.action == 'activate' && !wasActive && isActive)
-          || (data.action == 'deactivate' && wasActive && !isActive));
+          || (data.action == 'deactivate' && wasActive && !isActive)
+          || (data.action == 'change-role' && wasActive && isActive && oldRole != newRole));
     }
 
     function validInvoiceSequenceIssue(data) {
@@ -371,7 +472,9 @@ service cloud.firestore {
       allow list: if isSuperAdmin();
       allow create: if validNewWorkspace(request.resource.data, workspaceId);
       allow delete: if false;
-      allow update: if isSuperAdmin()
+      allow update: if validSuperAdminWorkspaceSubscriptionUpdate()
+          || (isSuperAdmin()
+            && validWorkspaceSeatUpdate(workspaceId))
           || (hasActiveProfile()
           && currentTenant() == workspaceId
           && isManagerOrAdmin()
@@ -418,22 +521,25 @@ service cloud.firestore {
             || (isSalesManager() && canonicalRole(resource.data.role) == 'sales_executive')
             || (isProjectManager() && canonicalRole(resource.data.role) in ['sales_manager', 'sales_executive', 'project_executive'])));
       allow create: if (isSuperAdmin() && validNewCompanyOwner(request.resource.data))
-        || (isSuperAdmin() && validSuperAdminTenantUser(request.resource.data))
+        || (isSuperAdmin()
+          && validSuperAdminTenantUser(request.resource.data)
+          && validNewUserSeat(request.resource.data.tenantId))
         || (!isSuperAdmin()
           && validUserProfile(request.resource.data)
           && canManageRole(request.resource.data.role)
-          && validNewUserSeat());
+          && validNewUserSeat(currentTenant()));
       allow update: if (isSuperAdmin()
           && resource.data.role != 'super_admin'
           && validSuperAdminTenantUser(request.resource.data)
-          && request.resource.data.tenantId == resource.data.tenantId)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && validUserSeatChange(resource.data.tenantId))
         || (validUserProfile(request.resource.data)
           && resource.data.tenantId == currentTenant()
           && request.resource.data.tenantId == resource.data.tenantId
           && canManageRole(resource.data.role)
           && (isAdmin()
             || canonicalRole(request.resource.data.role) == canonicalRole(resource.data.role))
-          && validUserSeatChange());
+          && validUserSeatChange(currentTenant()));
       allow delete: if false;
     }
 

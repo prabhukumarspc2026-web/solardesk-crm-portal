@@ -11,7 +11,16 @@ const options = Object.fromEntries(process.argv.slice(2).map((arg, index, args) 
 const tenantId = options['tenant-id'];
 const companyName = options['company-name'];
 const plan = options.plan;
-const allowedPlans = ['starter', 'business', 'scale'];
+const allowedPlans = ['free', 'starter', 'business', 'growth', 'scale'];
+const roleKeys = [
+  'business_owner', 'sales_manager', 'sales_executive',
+  'project_manager', 'project_executive'
+];
+const canonicalRole = role => ({
+  admin: 'business_owner',
+  manager: 'sales_manager',
+  sales: 'sales_executive'
+})[role] || role;
 const collections = [
   'users', 'leads', 'followups', 'quotations', 'installations', 'surveys',
   'payments', 'subsidies', 'loans', 'inventory', 'stockMovements',
@@ -45,6 +54,7 @@ if (!tenantId || !companyName || !allowedPlans.includes(plan)) {
     const workspaceSnapshot = await workspaceRef.get();
     const dataByCollection = new Map();
     let activeUserCount = 0;
+    const activeRoleCounts = Object.fromEntries(roleKeys.map(role => [role, 0]));
 
     for (const collectionName of collections) {
       const snapshot = await firestore.collection(collectionName).get();
@@ -56,9 +66,16 @@ if (!tenantId || !companyName || !allowedPlans.includes(plan)) {
       );
       if (mismatch) throw new Error(`${collectionName}/${mismatch.ref.id} already belongs to a different tenant.`);
       if (collectionName === 'users') {
-        activeUserCount = rows.filter(row =>
-          row.data.active === true && row.data.role !== 'super_admin'
-        ).length;
+        const activeUsers = rows.filter(row =>
+          row.data.active === true
+          && row.data.role !== 'super_admin'
+          && (!row.data.tenantId || row.data.tenantId === tenantId)
+        );
+        activeUserCount = activeUsers.length;
+        for (const { data } of activeUsers) {
+          const role = canonicalRole(data.role);
+          if (Object.hasOwn(activeRoleCounts, role)) activeRoleCounts[role] += 1;
+        }
       }
       if (collectionName === 'history') {
         for (const row of rows) {
@@ -80,7 +97,8 @@ if (!tenantId || !companyName || !allowedPlans.includes(plan)) {
       plan,
       existingWorkspace: workspaceSnapshot.exists,
       activeUserCount,
-      planSeatLimit: plan === 'starter' ? 3 : plan === 'business' ? 5 : 15,
+      activeRoleCounts,
+      planSeatLimit: plan === 'free' ? 1 : plan === 'starter' ? 3 : plan === 'business' ? 5 : 'unlimited',
       counts
     }, null, 2));
 
@@ -92,6 +110,7 @@ if (!tenantId || !companyName || !allowedPlans.includes(plan)) {
         plan,
         active: true,
         activeUserCount,
+        activeRoleCounts,
         updatedAt: new Date().toISOString(),
         lastSeatChangeUid: FieldValue.delete(),
         lastSeatChangeAction: FieldValue.delete()
@@ -102,6 +121,7 @@ if (!tenantId || !companyName || !allowedPlans.includes(plan)) {
         plan,
         active: true,
         activeUserCount,
+        activeRoleCounts,
         updatedAt: workspace.updatedAt
       };
       await Promise.all([

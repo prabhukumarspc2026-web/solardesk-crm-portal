@@ -38,16 +38,46 @@ before(async () => {
     const db = context.firestore();
     await Promise.all([
       setDoc(doc(db, 'workspaces/tenant-a'), {
-        name: 'Company A', plan: 'starter', active: true, activeUserCount: 1
+        name: 'Company A', plan: 'starter', active: true, activeUserCount: 6,
+        activeRoleCounts: {
+          business_owner: 2, sales_manager: 1, sales_executive: 1,
+          project_manager: 1, project_executive: 1
+        }
       }),
       setDoc(doc(db, 'workspaces/tenant-b'), {
-        name: 'Company B', plan: 'scale', active: true, activeUserCount: 1
+        name: 'Company B', plan: 'scale', active: true, activeUserCount: 1,
+        activeRoleCounts: {
+          business_owner: 1, sales_manager: 0, sales_executive: 0,
+          project_manager: 0, project_executive: 0
+        }
       }),
       setDoc(doc(db, 'tenantDirectory/tenant-a'), {
-        name: 'Company A', plan: 'starter', active: true, activeUserCount: 1
+        name: 'Company A', plan: 'starter', active: true, activeUserCount: 6,
+        activeRoleCounts: {
+          business_owner: 2, sales_manager: 1, sales_executive: 1,
+          project_manager: 1, project_executive: 1
+        }
       }),
       setDoc(doc(db, 'tenantDirectory/tenant-b'), {
-        name: 'Company B', plan: 'scale', active: true, activeUserCount: 1
+        name: 'Company B', plan: 'scale', active: true, activeUserCount: 1,
+        activeRoleCounts: {
+          business_owner: 1, sales_manager: 0, sales_executive: 0,
+          project_manager: 0, project_executive: 0
+        }
+      }),
+      setDoc(doc(db, 'workspaces/tenant-c'), {
+        name: 'Company C', plan: 'free', active: true, activeUserCount: 1,
+        activeRoleCounts: {
+          business_owner: 1, sales_manager: 0, sales_executive: 0,
+          project_manager: 0, project_executive: 0
+        }
+      }),
+      setDoc(doc(db, 'tenantDirectory/tenant-c'), {
+        name: 'Company C', plan: 'free', active: true, activeUserCount: 1,
+        activeRoleCounts: {
+          business_owner: 1, sales_manager: 0, sales_executive: 0,
+          project_manager: 0, project_executive: 0
+        }
       }),
       setDoc(doc(db, 'users/owner-a'), {
         name: 'Owner A', email: 'owner-a@example.com', role: 'business_owner',
@@ -64,6 +94,10 @@ before(async () => {
       setDoc(doc(db, 'users/owner-b'), {
         name: 'Owner B', email: 'owner-b@example.com', role: 'business_owner',
         active: true, tenantId: 'tenant-b'
+      }),
+      setDoc(doc(db, 'users/owner-c'), {
+        name: 'Owner C', email: 'owner-c@example.com', role: 'business_owner',
+        active: true, tenantId: 'tenant-c'
       }),
       setDoc(doc(db, 'users/sales-manager-a'), {
         name: 'Sales Manager', email: 'sales-manager@example.com', role: 'sales_manager',
@@ -162,7 +196,7 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
   await assertSucceeds(getDocs(collection(superAdminDb, 'tenantDirectory')));
   const companyMetadata = await getDoc(doc(superAdminDb, 'tenantDirectory/tenant-b'));
   assert.deepEqual(Object.keys(companyMetadata.data()).sort(),
-    ['active', 'activeUserCount', 'name', 'plan'].sort());
+    ['active', 'activeRoleCounts', 'activeUserCount', 'name', 'plan'].sort());
   await assertSucceeds(getDoc(doc(superAdminDb, 'workspaces/tenant-b')));
   await assertFails(getDoc(doc(db, 'tenantDirectory/tenant-b')));
   await assertSucceeds(getDoc(doc(superAdminDb, 'users/owner-a')));
@@ -198,7 +232,7 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
   await assertFails(setDoc(doc(superAdminDb, 'leads/lead-invalid-tenant'), {
     tenantId: 'tenant-missing', assignedTo: 'super-admin-a'
   }));
-  await assertSucceeds(updateDoc(doc(superAdminDb, 'users/owner-b'), { role: 'sales_manager' }));
+  await assertFails(updateDoc(doc(superAdminDb, 'users/owner-b'), { role: 'sales_manager' }));
 
   await assertSucceeds(getDoc(doc(db, 'leads/lead-a')));
   const legacyOwnerDb = testEnv.authenticatedContext('legacy-owner').firestore();
@@ -238,7 +272,11 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
 
   const workspaceBatch = writeBatch(superAdminDb);
   const newWorkspaceMetadata = {
-    name: 'New Company', plan: 'starter', active: true, activeUserCount: 1,
+    name: 'New Company', plan: 'free', active: true, activeUserCount: 1,
+    activeRoleCounts: {
+      business_owner: 1, sales_manager: 0, sales_executive: 0,
+      project_manager: 0, project_executive: 0
+    },
     updatedAt: new Date().toISOString()
   };
   workspaceBatch.set(doc(superAdminDb, 'workspaces/tenant-new'), {
@@ -273,12 +311,18 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
     ]);
     assert.equal(user.exists(), false);
     const activeUserCount = workspace.data().activeUserCount + 1;
+    const activeRoleCounts = {
+      ...workspace.data().activeRoleCounts,
+      sales_executive: workspace.data().activeRoleCounts.sales_executive + 1
+    };
     transaction.update(workspaceRef, {
       activeUserCount,
+      activeRoleCounts,
       updatedAt: new Date().toISOString()
     });
     transaction.update(doc(db, 'tenantDirectory/tenant-a'), {
       activeUserCount,
+      activeRoleCounts,
       updatedAt: new Date().toISOString()
     });
     transaction.set(doc(db, 'workspaces/tenant-a/internal/seatChange'), {
@@ -293,15 +337,41 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
     });
   });
 
+  await assertSucceeds(updateCompanyMetadata('tenant-a', { plan: 'free' }));
+  await assertFails(addActiveSalesUser('free-over-limit'));
+  await assertFails(setDoc(doc(superAdminDb, 'users/super-admin-free-over-limit'), {
+    name: 'Over limit', email: 'super-admin-over-limit@example.com',
+    role: 'sales_executive', active: true, tenantId: 'tenant-a'
+  }));
+  await assertFails(runTransaction(superAdminDb, async transaction => {
+    const workspaceRef = doc(superAdminDb, 'workspaces/tenant-a');
+    const [workspace] = await Promise.all([transaction.get(workspaceRef)]);
+    const activeUserCount = workspace.data().activeUserCount + 1;
+    const updatedAt = new Date().toISOString();
+    transaction.update(workspaceRef, { activeUserCount, updatedAt });
+    transaction.update(doc(superAdminDb, 'tenantDirectory/tenant-a'), {
+      activeUserCount, updatedAt
+    });
+    transaction.set(doc(superAdminDb, 'workspaces/tenant-a/internal/seatChange'), {
+      userId: 'super-admin-transaction-over-limit', action: 'activate', updatedAt
+    });
+    transaction.set(doc(superAdminDb, 'users/super-admin-transaction-over-limit'), {
+      name: 'Over limit', email: 'super-admin-transaction@example.com',
+      role: 'sales_executive', active: true, tenantId: 'tenant-a'
+    });
+  }));
+  await assertSucceeds(updateCompanyMetadata('tenant-a', { plan: 'growth' }));
+
   await assertSucceeds(addActiveSalesUser('sales-a'));
   await assertSucceeds(addActiveSalesUser('sales-b'));
   await assertSucceeds(addActiveSalesUser('sales-c'));
   await assertSucceeds(addActiveSalesUser('sales-d'));
+  await assertSucceeds(addActiveSalesUser('business-additional-user'));
   await assertSucceeds(updateCompanyMetadata('tenant-a', { plan: 'starter' }));
-  assert.equal((await getDoc(doc(db, 'workspaces/tenant-a'))).data().activeUserCount, 5);
+  assert.equal((await getDoc(doc(db, 'workspaces/tenant-a'))).data().activeUserCount, 11);
   await assertSucceeds(getDoc(doc(db, 'users/sales-a')));
 
-  const changeSalesAccess = (userId, active) => runTransaction(db, async transaction => {
+  const changeSalesAccess = (userId, active, seatLimitDeactivated = false) => runTransaction(db, async transaction => {
     const userRef = doc(db, `users/${userId}`);
     const workspaceRef = doc(db, 'workspaces/tenant-a');
     const [user, workspace] = await Promise.all([
@@ -310,23 +380,29 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
     ]);
     assert.equal(user.exists(), true);
     const activeUserCount = workspace.data().activeUserCount + (active ? 1 : -1);
+    const activeRoleCounts = {
+      ...workspace.data().activeRoleCounts,
+      sales_executive: workspace.data().activeRoleCounts.sales_executive + (active ? 1 : -1)
+    };
     transaction.update(workspaceRef, {
       activeUserCount,
+      activeRoleCounts,
       updatedAt: new Date().toISOString()
     });
     transaction.update(doc(db, 'tenantDirectory/tenant-a'), {
       activeUserCount,
+      activeRoleCounts,
       updatedAt: new Date().toISOString()
     });
     transaction.set(doc(db, 'workspaces/tenant-a/internal/seatChange'), {
       userId, action: active ? 'activate' : 'deactivate',
       updatedAt: new Date().toISOString()
     });
-    transaction.update(userRef, { active });
+    transaction.update(userRef, { active, seatLimitDeactivated });
   });
 
-  await assertSucceeds(changeSalesAccess('sales-a', false));
-  assert.equal((await getDoc(doc(db, 'workspaces/tenant-a'))).data().activeUserCount, 4);
+  await assertSucceeds(changeSalesAccess('sales-a', false, true));
+  assert.equal((await getDoc(doc(db, 'workspaces/tenant-a'))).data().activeUserCount, 10);
   await assertFails(changeSalesAccess('sales-a', true));
   await assertFails(setDoc(doc(db, 'users/over-limit'), {
     name: 'Over limit',
@@ -337,6 +413,117 @@ test('enforces tenant boundaries, plan features, and seat caps', async () => {
   }));
   await assertFails(addActiveSalesUser('over-limit-transaction'));
 
+  await assertSucceeds(updateCompanyMetadata('tenant-a', { plan: 'growth' }));
+  await assertSucceeds(changeSalesAccess('sales-a', true));
+  for (let index = 1; index <= 10; index += 1) {
+    await assertSucceeds(addActiveSalesUser(`growth-seat-${index}`));
+  }
+  assert.equal((await getDoc(doc(db, 'workspaces/tenant-a'))).data().activeUserCount, 21);
+  await assertSucceeds(addActiveSalesUser('growth-unlimited-user'));
+  await assertSucceeds(updateCompanyMetadata('tenant-a', { plan: 'scale' }));
+  await assertSucceeds(addActiveSalesUser('legacy-scale-unlimited-user'));
+
+});
+
+test('enforces the plan-specific active role allocations', async () => {
+  const db = testEnv.authenticatedContext('super-admin-a').firestore();
+  const updateCompanyPlan = async plan => {
+    const updatedAt = new Date().toISOString();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces/tenant-c'), { plan, updatedAt });
+    batch.update(doc(db, 'tenantDirectory/tenant-c'), { plan, updatedAt });
+    await batch.commit();
+  };
+  const addActiveUser = (userId, role) => runTransaction(db, async transaction => {
+    const userRef = doc(db, `users/${userId}`);
+    const workspaceRef = doc(db, 'workspaces/tenant-c');
+    const workspaceSnapshot = await transaction.get(workspaceRef);
+    assert.equal((await transaction.get(userRef)).exists(), false);
+    const workspace = workspaceSnapshot.data();
+    const activeRoleCounts = {
+      ...workspace.activeRoleCounts,
+      [role]: workspace.activeRoleCounts[role] + 1
+    };
+    const activeUserCount = workspace.activeUserCount + 1;
+    const updatedAt = new Date().toISOString();
+    transaction.update(workspaceRef, { activeUserCount, activeRoleCounts, updatedAt });
+    transaction.update(doc(db, 'tenantDirectory/tenant-c'), {
+      activeUserCount, activeRoleCounts, updatedAt
+    });
+    transaction.set(doc(db, 'workspaces/tenant-c/internal/seatChange'), {
+      userId, action: 'activate', updatedAt
+    });
+    transaction.set(userRef, {
+      name: userId, email: `${userId}@example.com`, role, active: true, tenantId: 'tenant-c'
+    });
+  });
+  const deactivateUser = (userId, role) => runTransaction(db, async transaction => {
+    const userRef = doc(db, `users/${userId}`);
+    const workspaceRef = doc(db, 'workspaces/tenant-c');
+    const [userSnapshot, workspaceSnapshot] = await Promise.all([
+      transaction.get(userRef), transaction.get(workspaceRef)
+    ]);
+    assert.equal(userSnapshot.data().active, true);
+    const workspace = workspaceSnapshot.data();
+    const activeRoleCounts = {
+      ...workspace.activeRoleCounts,
+      [role]: workspace.activeRoleCounts[role] - 1
+    };
+    const activeUserCount = workspace.activeUserCount - 1;
+    const updatedAt = new Date().toISOString();
+    transaction.update(workspaceRef, { activeUserCount, activeRoleCounts, updatedAt });
+    transaction.update(doc(db, 'tenantDirectory/tenant-c'), {
+      activeUserCount, activeRoleCounts, updatedAt
+    });
+    transaction.set(doc(db, 'workspaces/tenant-c/internal/seatChange'), {
+      userId, action: 'deactivate', updatedAt
+    });
+    transaction.update(userRef, { active: false, seatLimitDeactivated: true });
+  });
+  const changeActiveRole = (userId, fromRole, toRole) => runTransaction(db, async transaction => {
+    const userRef = doc(db, `users/${userId}`);
+    const workspaceRef = doc(db, 'workspaces/tenant-c');
+    const [userSnapshot, workspaceSnapshot] = await Promise.all([
+      transaction.get(userRef), transaction.get(workspaceRef)
+    ]);
+    assert.equal(userSnapshot.data().active, true);
+    const workspace = workspaceSnapshot.data();
+    const activeRoleCounts = {
+      ...workspace.activeRoleCounts,
+      [fromRole]: workspace.activeRoleCounts[fromRole] - 1,
+      [toRole]: workspace.activeRoleCounts[toRole] + 1
+    };
+    const updatedAt = new Date().toISOString();
+    transaction.update(workspaceRef, { activeRoleCounts, updatedAt });
+    transaction.update(doc(db, 'tenantDirectory/tenant-c'), { activeRoleCounts, updatedAt });
+    transaction.set(doc(db, 'workspaces/tenant-c/internal/seatChange'), {
+      userId, action: 'change-role', updatedAt
+    });
+    transaction.update(userRef, { role: toRole });
+  });
+
+  await updateCompanyPlan('starter');
+  await assertSucceeds(addActiveUser('starter-sales-manager', 'sales_manager'));
+  await assertSucceeds(addActiveUser('starter-project-manager', 'project_manager'));
+  await assertFails(addActiveUser('starter-sales-executive', 'sales_executive'));
+  await assertSucceeds(deactivateUser('starter-sales-manager', 'sales_manager'));
+  await assertSucceeds(deactivateUser('starter-project-manager', 'project_manager'));
+
+  await updateCompanyPlan('business');
+  await assertSucceeds(addActiveUser('business-sales-executive-1', 'sales_executive'));
+  await assertSucceeds(addActiveUser('business-sales-executive-2', 'sales_executive'));
+  await assertFails(addActiveUser('business-sales-executive-3', 'sales_executive'));
+
+  await updateCompanyPlan('growth');
+  await assertSucceeds(addActiveUser('growth-sales-executive-1', 'sales_executive'));
+  await assertSucceeds(addActiveUser('growth-sales-executive-2', 'sales_executive'));
+  await assertSucceeds(addActiveUser('growth-sales-executive-3', 'sales_executive'));
+  await assertSucceeds(changeActiveRole(
+    'growth-sales-executive-1', 'sales_executive', 'project_executive'
+  ));
+  const updatedCounts = (await getDoc(doc(db, 'workspaces/tenant-c'))).data().activeRoleCounts;
+  assert.equal(updatedCounts.sales_executive, 2);
+  assert.equal(updatedCounts.project_executive, 1);
 });
 
 test('allows only a tenant Business Owner to manage the quotation logo', async () => {
