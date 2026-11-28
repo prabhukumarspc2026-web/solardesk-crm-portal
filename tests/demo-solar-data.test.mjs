@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildConfiguredBom, resolveSolarPackagePrice } from '../public/quotation-config.js';
+import {
+  buildConfiguredBom,
+  calculateConfiguredTax,
+  effectiveGstRate,
+  resolveSolarPackagePrice
+} from '../public/quotation-config.js';
 import { createDemoSolarData } from '../public/demo-solar-data.js';
 
 const expectedCases = [
@@ -32,15 +37,18 @@ const scopeIds = [
 ];
 
 const categoryIds = ['KIT-BUDGET', 'KIT-STANDARD', 'KIT-PREMIUM'];
-const demoPrice = price => price + 60000;
 
-test('seeds materials-only demo kits and priced packages for every supplied price-list case', () => {
+test('seeds source-based material records and priced packages for every supplied price-list case', () => {
   const { solarKits, configurations } = createDemoSolarData('2026-11-16T00:00:00.000Z');
-  const gstProfile = configurations.gstProfiles.find(profile => profile.id === 'DEMO-GST-PRICE-LIST');
+  const solarKitGst = configurations.gstProfiles.find(profile => profile.id === 'DEMO-GST-SOLAR-KIT');
+  const projectGst = configurations.gstProfiles.find(profile => profile.id === 'DEMO-GST-COMPLETE-PROJECT');
   const structure = configurations.structureConfigurations.find(item => item.id === 'SCOPE-KIT');
   const materials = configurations.materialMaster;
 
-  assert.ok(gstProfile);
+  assert.equal(configurations.demoMaterialMasterVersion, 4);
+  assert.ok(solarKitGst && projectGst);
+  assert.equal(effectiveGstRate(solarKitGst), 5.52);
+  assert.equal(effectiveGstRate(projectGst), 8.9);
   assert.equal(solarKits.length, expectedCases.length);
   assert.equal(configurations.systemConfigurations.length, expectedCases.length);
   assert.equal(configurations.bomTemplates.length, expectedCases.length * scopeIds.length * categoryIds.length);
@@ -48,11 +56,54 @@ test('seeds materials-only demo kits and priced packages for every supplied pric
   assert.equal(configurations.solarPackages.length, expectedCases.length * scopeIds.length * categoryIds.length);
   assert.ok(configurations.paymentTemplates.some(item => item.status === 'Active' && item.milestones.length > 0));
   assert.ok(materials.length > 0);
-  assert.ok(materials.some(item => item.make === 'Vikram Solar' && item.materialCategory === 'Solar PV Module'));
-  assert.ok(materials.some(item => item.make === 'Waaree Solar' && item.materialCategory === 'Solar PV Module'));
-  assert.ok(materials.some(item => item.make === 'Adani Solar' && item.materialCategory === 'Solar PV Module'));
-  assert.ok(materials.some(item => item.make === 'PowerOne' && item.materialCategory === 'On-grid Inverter'));
-  assert.ok(materials.some(item => item.make === 'Deye' && item.materialCategory === 'Hybrid Inverter'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-PV-640'
+    && item.description === 'Solar PV Module'
+    && item.make === 'EVVO Approval Brand'
+    && item.capacity === '640+Wp'
+    && item.capacityKwp === 0.64
+    && item.pricingBasis === 'solar-capacity-kwp'
+    && item.uom === 'Nos.'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-PV-600'
+    && item.capacityKwp === 0.6
+    && item.uom === 'Nos.'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-INV-ONGRID-10-3PH'
+    && item.description === 'Solar On-Grid Tie Inverter'
+    && item.make === 'EVVO'
+    && item.capacity === '10kW 3phase inverter'
+    && item.capacityKwh === 10
+    && item.customerUnitPrice === 4500
+    && item.pricingBasis === 'inverter-capacity-kwh'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-INV-ONGRID-3-1PH' && item.uom === 'Nos.'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-INV-HYBRID-3-1PH' && item.uom === 'Nos.'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-MONITORING'
+    && item.make === ''
+    && item.capacity === 'Included'
+    && item.uom === ''));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-BATTERY-51V'
+    && item.make === 'EVVO Max'
+    && item.capacity === '51V/100ah'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-BATTERY-COMBINER'
+    && item.make === 'SWIFT Europa'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-DCDB'
+    && item.make === 'SWIFT Europa'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-DC-CABLE'
+    && item.make === 'Polycab/Siechem'
+    && item.pricingBasis === 'cable-length-m'
+    && item.uom === 'm'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-AC-CABLE'
+    && item.make === 'Polycab/Siechem'
+    && item.uom === 'm'));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-EARTHING-KIT'
+    && item.make === 'Gravin'
+    && item.pricingBasis === 'earthing-node'));
+  assert.ok(!materials.some(item => ['DEMO-MAT-PV-550', 'DEMO-MAT-PV-630',
+    'DEMO-MAT-PV-500', 'DEMO-MAT-ONGRID-POWERONE', 'DEMO-MAT-ONGRID-DEYE',
+    'DEMO-MAT-HYBRID-DEYE'].includes(item.id)));
+  assert.ok(materials.some(item => item.id === 'DEMO-MAT-ACCESSORIES' && item.uom === 'Lot'));
+  assert.ok(materials.every(item => item.customerUnitPrice > 0
+    && item.pricingNote === 'Illustrative demo test selling rate; not a supplier quote.'));
+  assert.ok(materials.filter(item => item.pricingBasis === 'inverter-capacity-kwh')
+    .every(item => item.capacityKwh > 0));
   assert.ok(materials.every(item => item.id && item.materialCode && item.materialCategory && item.description));
   assert.ok(solarKits.every(kit => Array.isArray(kit.pricing) && kit.pricing.length === 0));
 
@@ -100,7 +151,14 @@ test('seeds materials-only demo kits and priced packages for every supplied pric
         assert.equal(template.kitCategoryId, categoryId);
         assert.equal(solarPackage.kitCategoryId, categoryId);
         assert.equal(solarPackage.status, 'Active');
-        assert.equal(solarPackage.customerSellingPrice, demoPrice(scopePrices[index]));
+        assert.equal(solarPackage.customerSellingPrice, scopePrices[index]);
+        assert.equal(solarPackage.gstProfileId, structureId === 'SCOPE-KIT'
+          ? 'DEMO-GST-SOLAR-KIT'
+          : 'DEMO-GST-COMPLETE-PROJECT');
+        const gstProfile = structureId === 'SCOPE-KIT' ? solarKitGst : projectGst;
+        const tax = calculateConfiguredTax(solarPackage.customerSellingPrice, gstProfile);
+        assert.equal(tax.taxableValue, scopePrices[index]);
+        assert.equal(tax.effectiveRate, structureId === 'SCOPE-KIT' ? 5.52 : 8.9);
         assert.equal(solarPackage.nominalCapacityKw, system.nominalCapacityKw);
         assert.equal(solarPackage.actualSolarCapacityKw, system.actualSolarCapacityKw);
         assert.ok(solarPackage.sourceReference && solarPackage.sourceRow && solarPackage.sourceScope);
@@ -119,8 +177,31 @@ test('seeds materials-only demo kits and priced packages for every supplied pric
           structureConfigurationId: selectedStructure.id,
           supplyScope: selectedStructure.supplyScope,
         };
-        assert.equal(resolveSolarPackagePrice(solarPackage, selection, '2026-11-16').amount, demoPrice(scopePrices[index]));
-        assert.ok(buildConfiguredBom(template, system, materials, selectedStructure).length > 0);
+        assert.equal(resolveSolarPackagePrice(solarPackage, selection, '2026-11-16').amount, scopePrices[index]);
+        const bom = buildConfiguredBom(template, system, materials, selectedStructure);
+        assert.ok(bom.length > 0);
+        assert.ok(bom.some(item => item.materialId === 'DEMO-MAT-MONITORING'
+          && item.quantity === 'As per Design'));
+        if (structureId === 'SCOPE-KIT') {
+          assert.ok(!bom.some(item => item.materialId.includes('CABLE')));
+          assert.equal(bom.some(item => item.materialId === 'DEMO-MAT-DCDB'),
+            system.systemType === 'On-grid' || system.phase === 'Single Phase');
+        } else {
+          assert.equal(bom.some(item => item.materialId === 'DEMO-MAT-DCDB'),
+            system.systemType === 'On-grid' || system.phase === 'Single Phase');
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-DC-CABLE')?.quantity, 50);
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-AC-CABLE')?.quantity,
+            system.phase === 'Single Phase' ? 70 : 40);
+          assert.equal(bom.find(item => item.materialId.includes('AC-CABLE'))?.uom, 'm');
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-EARTH-CABLE')?.quantity,
+            80);
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-EARTH-CABLE')?.uom, 'm');
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-EARTHING-KIT')?.quantity, 3);
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-LIGHTNING-ARRESTER')?.quantity, 1);
+          assert.equal(bom.find(item => item.materialId === 'DEMO-MAT-ACCESSORIES')?.uom, 'Lot');
+          assert.equal(Boolean(bom.find(item => item.materialId === 'DEMO-MAT-BATTERY-COMBINER')),
+            system.batteryQuantity > 0);
+        }
       }
     }
   }
@@ -128,4 +209,8 @@ test('seeds materials-only demo kits and priced packages for every supplied pric
   const offGridSystems = configurations.systemConfigurations.filter(item => item.systemType === 'Off-grid');
   assert.ok(offGridSystems.every(item => item.sourceSystemType === 'Hybrid'
     && item.batteryVoltage === 51 && item.batteryCapacityAh === 100 && item.batteryQuantity > 0));
+  const standardStructure = configurations.structureConfigurations.find(item => item.id === 'STRUCTURE-STANDARD');
+  const highStructure = configurations.structureConfigurations.find(item => item.id === 'STRUCTURE-HIGH-RAISED');
+  assert.deepEqual([standardStructure.northHeight, standardStructure.southHeight, standardStructure.heightUnit], [4, 2.5, 'ft']);
+  assert.deepEqual([highStructure.northHeight, highStructure.southHeight, highStructure.heightUnit], [8.5, 7, 'ft']);
 });

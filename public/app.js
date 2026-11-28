@@ -9,9 +9,12 @@ import {
   buildConfiguredBom,
   calculateConfiguredSubsidy,
   calculateConfiguredTax,
+  calculateQuotationPricing,
   createDefaultQuotationConfigurations,
+  defaultMaterialPricingBasis,
   effectiveGstRate,
   resolveCustomerPrice,
+  resolveMaterialUnitPrice,
   resolveSolarPackagePrice,
   validateMilestones
 } from './quotation-config.js';
@@ -45,12 +48,12 @@ const SOURCES=['Website','Google Ads','Instagram','Facebook','WhatsApp','Referra
 const QUOTATION_CONFIG_MODULES=[
  {collection:'kitCategories',title:'Solar Kit Categories',columns:['name','description','status'],fields:[['name','Category name','text',true],['description','Description','textarea'],['displayOrder','Display order','number'],['status','Status','status']]},
  {collection:'materialCategories',title:'Material Categories',columns:['name','status'],fields:[['name','Category name','text',true],['status','Status','status']]},
- {collection:'materialMaster',title:'Material Master',columns:['materialCode','description','materialCategory','productCategory','make','capacity','uom','status'],fields:[['materialCode','Material code','text',true],['materialCategory','Material category','materialCategory',true],['productCategory','Product category','productCategory',true],['description','Customer-facing description','textarea',true],['make','Make / brand','text'],['model','Model','text'],['capacity','Capacity','text'],['specification','Specification','textarea'],['uom','Unit of measure','text'],['panelClassification','Panel classification','panelClassification'],['systemCompatibility','System compatibility','systemCompatibility'],['productWarranty','Product warranty','text'],['performanceWarranty','Performance warranty','text'],['customerUnitPrice','Customer unit price (optional)','number'],['displayInQuotation','Display in quotation','boolean'],['status','Status','status']]},
+ {collection:'materialMaster',title:'Material Master',columns:['materialCode','description','materialCategory','capacityKwp','capacityKwh','northHeight','southHeight','make','uom','customerUnitPrice','status'],fields:[['materialCode','Material code','text',true],['materialCategory','Material category','materialCategory',true],['productCategory','Product category','productCategory',true],['description','Customer-facing description','textarea',true],['make','Make / brand','text'],['model','Model','text'],['capacity','Capacity / specification','text'],['capacityKwp','Panel capacity per item (kWp)','number'],['capacityKwh','Inverter capacity per item (kWh)','number'],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit (ft or m)','text'],['specification','Specification','textarea'],['uom','Unit of measure','text'],['panelClassification','Panel classification','panelClassification'],['systemCompatibility','System compatibility','systemCompatibility'],['productWarranty','Product warranty','text'],['performanceWarranty','Performance warranty','text'],['pricingBasis','Selling price basis','materialPricingBasis'],['customerUnitPrice','Default selling rate (₹)','number'],['purchaseCost','Purchase cost (internal, ₹)','number'],['customerPriceSlabs','Quantity price slabs','priceSlabs'],['displayInQuotation','Display in quotation','boolean'],['status','Status','status']]},
  {collection:'systemConfigurations',title:'System Capacities',columns:['name','systemType','panelClassification','actualSolarCapacityKw','phase','status'],fields:[['name','Configuration name','text',true],['systemType','System type','systemType',true],['panelClassification','Panel classification','panelClassification',true],['nominalCapacityKw','Nominal inverter capacity (kW)','number',true],['panelWattageWp','Panel wattage (Wp)','number',true],['panelQuantity','Panel quantity','number',true],['actualSolarCapacityKw','Actual solar capacity (kWp)','computed'],['inverterCapacityKw','Inverter capacity (kW)','number',true],['inverterQuantity','Inverter quantity','number',true],['phase','Phase','phase',true],['batteryVoltage','Battery voltage','number'],['batteryCapacityAh','Battery capacity (Ah)','number'],['batteryQuantity','Battery quantity','number'],['batteryStorageCapacityKwh','Battery storage capacity (kWh)','number'],['status','Status','status']]},
  {collection:'structureConfigurations',title:'Mounting Structure & Supply Scope',columns:['name','supplyScope','structureMaterial','installationIncluded','civilWorkIncluded','status'],fields:[['name','Structure / scope name','text',true],['description','Description','textarea'],['supplyScope','Supply scope','supplyScope',true],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit','text'],['structureMaterial','Structure material','text'],['installationIncluded','Installation and commissioning included','boolean'],['civilWorkIncluded','Civil work included','boolean'],['additionalSpecifications','Additional specifications','textarea'],['customerScope','Customer scope','textarea'],['companyScope','Company scope','textarea'],['status','Status','status']]},
  {collection:'bomTemplates',title:'Bill of Materials Templates',columns:['name','kitCategoryId','systemType','status'],fields:[['name','Template name','text',true],['kitCategoryId','Kit category','kitCategoryId'],['systemType','System type','systemType'],['panelClassification','Panel classification','panelClassification'],['systemConfigurationId','System configuration','systemConfigurationId'],['phase','Phase','phase'],['structureConfigurationId','Structure configuration','structureConfigurationId'],['supplyScope','Supply scope','supplyScope'],['batteryConfiguration','Battery configuration','text'],['items','BOM items (JSON)','json',true],['status','Status','status']]},
  {collection:'customerPriceBooks',title:'Customer Price Book',columns:['name','kitCategoryId','systemType','pricingMethod','customerSellingPrice','status'],fields:[['name','Price configuration name','text',true],['kitCategoryId','Kit category','kitCategoryId',true],['systemConfigurationId','System configuration','systemConfigurationId',true],['systemType','System type','systemType',true],['panelClassification','Panel classification','panelClassification'],['phase','Phase','phase',true],['batteryConfiguration','Battery configuration','text'],['structureConfigurationId','Structure configuration','structureConfigurationId'],['supplyScope','Supply scope','supplyScope',true],['pricingMethod','Pricing method','pricingMethod',true],['customerSellingPrice','Fixed customer selling price','number'],['pricePerKw','Customer price per kWp','number'],['capacitySlabs','Capacity slabs (JSON)','json'],['gstProfileId','GST profile','gstProfileId',true],['gstInclusion','GST inclusion','gstInclusion',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
- {collection:'solarPackages',title:'Solar Packages & Pricing',columns:['name','systemType','nominalCapacityKw','actualSolarCapacityKw','panelClassification','structureName','customerSellingPrice','gstInclusion','effectiveFrom','status'],fields:[['name','Package name','text',true],['description','Package notes','textarea'],['kitCategoryId','Solar kit category','kitCategoryId',true],['systemConfigurationId','System capacity and classification','systemConfigurationId',true],['structureConfigurationId','Mounting structure and supply scope','structureConfigurationId',true],['bomTemplateId','Bill of materials','bomTemplateId',true],['customerSellingPrice','Customer selling price (₹)','number',true],['gstProfileId','GST profile','gstProfileId',true],['gstInclusion','GST treatment','gstInclusion',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
+ {collection:'solarPackages',title:'Solar Packages & Pricing',columns:['name','systemType','nominalCapacityKw','actualSolarCapacityKw','panelClassification','structureName','pricingMethod','customerSellingPrice','gstInclusion','effectiveFrom','status'],fields:[['name','Package name','text',true],['description','Package notes','textarea'],['kitCategoryId','Solar kit category','kitCategoryId',true],['systemConfigurationId','System capacity and classification','systemConfigurationId',true],['structureConfigurationId','Mounting structure and supply scope','structureConfigurationId',true],['bomTemplateId','Bill of materials','bomTemplateId',true],['pricingMethod','Package pricing method','packagePricingMethod',true],['markupPercent','Cost-plus markup (%)','number'],['marginPercent','Target gross margin (%)','number'],['ratePerKw','Selling rate per kW (₹)','number'],['capacityBasis','Per-kW capacity basis','capacityBasis'],['customerSellingPrice','Fixed price / calculated price (₹)','number'],['allowBelowCost','Allow approved below-cost price','boolean'],['belowCostReason','Below-cost approval reason','text'],['gstProfileId','GST profile','gstProfileId',true],['gstInclusion','GST treatment','gstInclusion',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
  {collection:'gstProfiles',title:'GST Profiles',columns:['name','effectiveRate','effectiveFrom','effectiveTo','status'],fields:[['name','Profile name','text',true],['allocations','Tax allocation rows (JSON)','json',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
  {collection:'subsidyConfigurations',title:'Subsidy Schemes',columns:['name','customerCategory','systemType','minimumCapacityKw','maximumCapacityKw','maximumSubsidy','status'],fields:[['name','Scheme name','text',true],['customerCategory','Customer category','customerCategory'],['systemType','Eligible system type','systemType'],['panelClassification','Eligible panel classification','panelClassification'],['minimumCapacityKw','Minimum capacity (kWp)','number'],['maximumCapacityKw','Maximum capacity (kWp)','number'],['subsidyAmount','Subsidy amount','number'],['capacitySlabs','Capacity slabs (JSON)','json'],['maximumSubsidy','Maximum subsidy','number'],['state','Applicable state','text'],['eligibilityConditions','Eligibility conditions','textarea'],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
  {collection:'optionalUpgrades',title:'Optional Materials & Upgrades',columns:['name','customerUnitPrice','uom','gstRate','status'],fields:[['name','Upgrade name','text',true],['description','Description','textarea'],['compatibleConfigurations','Compatible system IDs (JSON)','json'],['replacesComponentId','Replaces BOM material ID','text'],['customerUnitPrice','Customer unit price','number'],['quantity','Default quantity','number'],['uom','Unit of measure','text'],['gstRate','GST rate (%)','number'],['status','Status','status']]},
@@ -59,14 +62,17 @@ const QUOTATION_CONFIG_MODULES=[
 ];
 const CONFIGURATION_GROUPS=[
  {id:'materialMaster',title:'Material Master',modules:['materialCategories','materialMaster']},
- {id:'solarPackages',title:'Solar Packages & Pricing',modules:['solarPackages','kitCategories','systemConfigurations','structureConfigurations','bomTemplates','optionalUpgrades']},
- {id:'commercialSettings',title:'Commercial Settings',modules:['gstProfiles','subsidyConfigurations','paymentTemplates']},
- {id:'quotationTemplates',title:'Quotation Templates',modules:['quotationTemplates']}
+ {id:'systemConfigurations',title:'System Configuration',modules:['systemConfigurations']},
+ {id:'structureConfigurations',title:'Mounting Structures',modules:['structureConfigurations']},
+ {id:'bomTemplates',title:'BOM Templates',modules:['bomTemplates']},
+ {id:'solarPackages',title:'Solar Packages & Pricing',modules:['solarPackages','kitCategories','customerPriceBooks','optionalUpgrades']},
+ {id:'commercialSettings',title:'Commercial Settings',modules:['gstProfiles','subsidyConfigurations','paymentTemplates','quotationTemplates']}
 ];
 const HISTORY_TYPES={leads:'sales',quotations:'quotation',followups:'followup',payments:'collection',invoices:'invoice',creditNotes:'creditNote',paymentMilestones:'paymentMilestone',paymentReceipts:'paymentReceipt',installations:'project',surveys:'survey',subsidies:'subsidy',loans:'loan',inventory:'inventory',amcs:'amc',serviceTickets:'serviceTicket',kitCategories:'quotationConfig',materialCategories:'quotationConfig',materialMaster:'quotationConfig',systemConfigurations:'quotationConfig',structureConfigurations:'quotationConfig',bomTemplates:'quotationConfig',customerPriceBooks:'quotationConfig',solarPackages:'quotationConfig',gstProfiles:'quotationConfig',subsidyConfigurations:'quotationConfig',optionalUpgrades:'quotationConfig',paymentTemplates:'quotationConfig',quotationTemplates:'quotationConfig'};
 const HISTORY_FIELD_LABELS={customerName:'Customer / company',phone:'Mobile number',city:'City / district',category:'Project category',capacityKw:'Capacity (kWp)',monthlyBill:'Monthly EB bill',source:'Lead source',stage:'Sales stage',nextFollowUp:'Next follow-up',assignedTo:'Assigned to',notes:'Remarks',leadId:'Customer / lead',systemType:'System type',price:'Quoted project value',status:'Status',validUntil:'Valid until',type:'Activity type',dueDate:'Due date',kind:'Milestone',amount:'Amount',invoiceNo:'Invoice number',invoiceType:'Invoice type',totalAmount:'Total amount',taxableAmount:'Taxable value',discountAmount:'Discount',paymentMode:'Payment mode',referenceNo:'Transaction reference',installer:'EPC contractor / installer',targetDate:'Planned completion',surveyDate:'Survey date',roofArea:'Roof area (sq. ft.)',shading:'Shading assessment',discom:'DISCOM',applicationNo:'Application number',applicationDate:'Application date',bank:'Lender / bank',quantity:'Quantity',brand:'Brand',gstRate:'GST rate',expiryDate:'Expiry date',ticketType:'Service issue',milestones:'Project checklist'};
 const types=['Residential','Commercial','Industrial','Agricultural'];
 const DATA_PAGE_SIZE=50,IMPORT_PAGE_SIZE=100,MAX_IMPORT_ROWS=20000,IMPORT_BATCH_SIZE=400,IMPORT_HISTORY_BATCH_SIZE=10;
+const SOLAR_PACKAGE_PRICING_METHODS=['Automatic — sum of BOM','Cost plus markup','Target gross margin','Manual — fixed selling price','Per kW'];
 const PLAN_LIMITS={free:{name:'Free',monthlyPrice:0,annualPrice:0,seats:1,roleCaps:{business_owner:1,sales_manager:0,sales_executive:0,project_manager:0,project_executive:0},features:['leads','followups','quotations']},starter:{name:'Starter',monthlyPrice:1999,annualPrice:19990,seats:3,roleCaps:{business_owner:1,sales_manager:1,sales_executive:0,project_manager:1,project_executive:0},features:['leads','followups','quotations']},business:{name:'Business',monthlyPrice:3999,annualPrice:39990,seats:5,roleCaps:{business_owner:1,sales_manager:0,sales_executive:2,project_manager:0,project_executive:2},features:['leads','followups','surveys','quotations','installations','payments','subsidies','loans','reports']},growth:{name:'Growth',monthlyPrice:8999,annualPrice:89990,seats:15,additionalUserPrice:200,roleCaps:{business_owner:1,sales_manager:1,sales_executive:6,project_manager:1,project_executive:6},features:['leads','followups','surveys','quotations','installations','payments','subsidies','loans','inventory','stockMovements','reports','afterSales','amcs','serviceTickets']}};
 const PLAN_FEATURE_LABELS={leads:'Leads',followups:'Follow-ups',surveys:'Site surveys',quotations:'Solar quotations',installations:'Projects',payments:'Payments',subsidies:'Subsidy tracking',loans:'Loans',inventory:'Inventory',stockMovements:'Stock movements',reports:'Reports',afterSales:'After-sales',amcs:'AMC contracts',serviceTickets:'Service tickets'};
 const TIER_FEATURES={payments:'business',subsidies:'business',loans:'business',reports:'business',inventory:'growth',stockMovements:'growth',afterSales:'growth',amcs:'growth',serviceTickets:'growth'};
@@ -130,7 +136,7 @@ const DEFAULT_PAYMENT_MILESTONES=[{name:'Advance',percent:10,trigger:'Before exe
 const INVOICE_TYPES=['Proforma Invoice','Tax Invoice','Stage Payment Request'];
 const PAYMENT_MODES=['UPI','Bank transfer','Cheque','Cash','Payment gateway','Other'];
 function defaultInvoiceSettings(){return {invoicePrefix:'INV',taxMode:'split',gstin:'',address:'',state:'',bankName:'',bankAccount:'',ifsc:'',paymentTerms:'Due within 15 days',reminderOffsets:[3,0,7],milestones:DEFAULT_PAYMENT_MILESTONES.map(item=>({...item}))}}
-const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationConfig:['Quotation Configuration','CONFIGURATION MANAGEMENT','Configure solar kits, materials, capacity, structures, pricing, GST, subsidies and templates.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My Profile','ACCOUNT PROFILE','View your Solar Company Name account and sign-in details.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
+const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My Profile','ACCOUNT PROFILE','View your Solar Company Name account and sign-in details.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
 let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages';
 const requestedDemo=new URLSearchParams(window.location.search).get('demo')==='1';
 const requestedPlan=new URLSearchParams(window.location.search).get('plan');
@@ -175,7 +181,7 @@ const $app=$('#app');
 function userPlanLimitError(existing,profile){if(!profile.active)return'';if(existing?.active===true&&canonicalRole(existing.role)===canonicalRole(profile.role))return'';const role=canonicalRole(profile.role),limit=planRoleLimit(role),count=activeRoleCount(role,db.users,existing?.active===true?existing.id:'');if(count+1>limit)return limit===0?`${workspacePlan().name} does not include ${roleLabel(role)} accounts.`:`${workspacePlan().name} allows up to ${limit} ${roleLabel(role)}${limit===1?'':'s'}.`;return''}
 function applyDemoPlan(planId){const plan=PLAN_LIMITS[planId];if(!isDemo||!plan)throw Error('Choose a valid plan from the demo portal.');db.workspace.plan=planId;const eligible=db.users.filter(user=>user.role!=='super_admin'),priority=user=>['business_owner','admin'].includes(user.role)?0:user.id===uid()?1:2,remainingCaps={...plan.roleCaps},activeUsers=eligible.filter(user=>user.active===true).sort((a,b)=>priority(a)-priority(b));let deactivatedCount=0,activatedCount=0;for(const user of activeUsers){const role=canonicalRole(user.role);if((remainingCaps[role]||0)>0){if(Number.isFinite(remainingCaps[role]))remainingCaps[role]--}else{user.active=false;user.seatLimitDeactivated=true;deactivatedCount++}}const activeCounts=Object.fromEntries(Object.keys(plan.roleCaps).map(role=>[role,activeRoleCount(role,eligible)]));for(const user of eligible.filter(user=>user.active!==true&&user.seatLimitDeactivated!==false).sort((a,b)=>priority(a)-priority(b))){const role=canonicalRole(user.role),cap=planRoleLimit(role,plan);if((activeCounts[role]||0)<cap){user.active=true;user.seatLimitDeactivated=false;activeCounts[role]++;activatedCount++}}db.workspace.activeUserCount=eligible.filter(user=>user.active===true).length;const signedInUser=db.users.find(user=>user.id===uid());if(signedInUser&&signedInUser.role!=='super_admin'&&!signedInUser.active){const fallback=db.users.find(user=>user.active===true&&['business_owner','admin'].includes(user.role))||db.users.find(user=>user.active===true&&user.role!=='super_admin');if(fallback){currentUser=normalizeUser(fallback);try{localStorage.setItem(demoUserStorageKey,fallback.id)}catch{}}}saveDemo();return {activatedCount,deactivatedCount}}
 function planSeatChangeNote(changes,seats){const parts=[];if(changes.deactivatedCount)parts.push(`${changes.deactivatedCount} account${changes.deactivatedCount===1?' was':'s were'} disabled`);if(changes.activatedCount)parts.push(`${changes.activatedCount} previously plan-disabled account${changes.activatedCount===1?' was':'s were'} reactivated`);return parts.length?` ${parts.join('; ')} to fit the ${planSeatLabelFor(seats)} plan allocation.`:''}
-function featurePageAllowed(page){if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page==='quotationConfig'?'quotations':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
+function featurePageAllowed(page){if(superAdmin())return Boolean(PAGES[page]);if(page==='quotationConfig')return businessManager();if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
 function updateSalesLinks(){
  const email=String(window.SOLARCRM_SALES_EMAIL||'').trim(),phone=String(window.SOLARCRM_WHATSAPP_NUMBER||'').replace(/\D/g,''),salesPhone=String(window.SOLARCRM_SALES_PHONE||'').replace(/\D/g,''),booking=String(window.SOLARCRM_DEMO_BOOKING_URL||'').trim();
  const validEmail=/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email),validPhone=phone.length>=8,validSalesPhone=salesPhone.length>=10&&salesPhone.length<=15;
@@ -245,11 +251,36 @@ function seed(){
 }
 function saveDemo(){if(isDemo)try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(e){console.warn('Demo browser storage unavailable',e)}}
 function mergeDemoQuotationConfigurations(configurations,defaults){
+ if(Number(configurations.demoMaterialMasterVersion||0)<3){
+  configurations.materialMaster=(defaults.materialMaster||[]).map(record=>({...record}));
+  configurations.bomTemplates=[
+   ...(configurations.bomTemplates||[]).filter(record=>!String(record.id||'').startsWith('DEMO-BOM-')),
+   ...(defaults.bomTemplates||[]).map(record=>({...record}))
+  ];
+  configurations.demoMaterialMasterVersion=3;
+ }
+ if(Number(configurations.demoMaterialMasterVersion||0)<4){
+  for(const record of defaults.materialMaster||[]){
+   const existing=(configurations.materialMaster||[]).find(item=>item.id===record.id);
+   if(!existing)continue;
+   if(num(existing.customerUnitPrice)<=0&&num(record.customerUnitPrice)>0){
+    existing.customerUnitPrice=record.customerUnitPrice;
+    existing.pricingNote=record.pricingNote;
+   }
+   if(num(existing.capacityKwh)<=0&&num(record.capacityKwh)>0)existing.capacityKwh=record.capacityKwh;
+  }
+  configurations.demoMaterialMasterVersion=4;
+ }
  for(const module of QUOTATION_CONFIG_MODULES){
   const collection=module.collection,records=configurations[collection]||[];
   for(const record of defaults[collection]||[]){
    const existing=records.find(item=>item.id===record.id);
    if(!existing){records.push(record);continue}
+   if(collection==='materialMaster'&&String(existing.id||'').startsWith('DEMO-')){
+    for(const field of ['capacityKwp','capacityKwh','pricingBasis']){
+     if(existing[field]===undefined&&record[field]!==undefined)existing[field]=field==='pricingBasis'?'unit':record[field];
+    }
+   }
    if((collection==='bomTemplates'||collection==='customerPriceBooks')
     &&existing.id.startsWith('DEMO-')&&!existing.batteryConfiguration&&record.batteryConfiguration)
     existing.batteryConfiguration=record.batteryConfiguration;
@@ -264,16 +295,6 @@ function mergeDemoQuotationConfigurations(configurations,defaults){
    }
    if(collection==='paymentTemplates'&&existing.id==='PAYMENT-DEFAULT'&&existing.status==='Draft')
     existing.status=record.status;
-  }
-  if(collection==='materialMaster'){
-   for(const record of records){
-    const tierRecord=['Solar PV Module','On-grid Inverter','Hybrid Inverter'].includes(record.materialCategory);
-    if(tierRecord){
-     if(String(record.id||record.materialCode).includes('PV-550')||String(record.id||record.materialCode).includes('POWERONE'))record.productCategory='Budget';
-     else if(String(record.id||record.materialCode).includes('PV-500'))record.productCategory='Premium';
-     else record.productCategory='Standard';
-    }else record.productCategory='Standard';
-   }
   }
   configurations[collection]=records
  }
@@ -339,21 +360,6 @@ async function ensureDefaultSolarKits(){
    db.solarKits[index]=normalized;
   }
 }
-async function ensureDefaultQuotationConfigurations(){
- if(!businessManager())return;
- const defaults=createDefaultQuotationConfigurations(stamp());
- for(const module of QUOTATION_CONFIG_MODULES){
-  const rows=db[module.collection]||[],existingIds=new Set(rows.map(record=>record.defaultConfigId||record.id));
-  for(const template of defaults[module.collection]||[]){
-   if(existingIds.has(template.id))continue;
-   const documentId=`default-${encodeURIComponent(tenantId())}-${module.collection}-${template.id}`,data={...template,defaultConfigId:template.id,tenantId:tenantId(),createdBy:uid(),createdAt:stamp()};
-   delete data.id;
-   await fb.api.setDoc(fb.api.doc(fb.store,module.collection,documentId),data);
-   rows.push({id:documentId,...data});
-  }
-  db[module.collection]=rows;
- }
-}
 async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())throw Error('Select a company workspace before loading its data.');const {collection,query,where,doc,getDoc}=fb.api,assigned=!elevated();
  const workspaceSnapshot=await getDoc(doc(fb.store,'workspaces',tenantId()));
  if(!workspaceSnapshot.exists()||!superAdmin()&&workspaceSnapshot.data().active!==true)throw Error('Your company workspace is missing or inactive. Ask the administrator to complete workspace setup.');
@@ -379,7 +385,6 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  }));
  for(const collectionName of ['payments','subsidies','loans','inventory','solarKits','stockMovements','amcs','serviceTickets','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)])if(!cols.includes(collectionName))db[collectionName]=[];
  await ensureDefaultSolarKits();
- await ensureDefaultQuotationConfigurations();
  db.invoiceSettings=defaultInvoiceSettings();
  if(superAdmin()||canManageFinance()||projectManager()){const settingsSnapshot=await getDoc(doc(fb.store,'invoiceSettings',tenantId()));if(settingsSnapshot.exists())db.invoiceSettings={...defaultInvoiceSettings(),...settingsSnapshot.data()}}
  db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));
@@ -678,6 +683,8 @@ function configFieldOptions(type){
   phase:['','Single Phase','Three Phase'],
   supplyScope:['Solar Kit Only','Solar Kit + BOS'],
   pricingMethod:['Fixed Package Pricing','Per kWp Pricing','Capacity Slab Pricing'],
+  packagePricingMethod:SOLAR_PACKAGE_PRICING_METHODS,
+  capacityBasis:[{id:'nominal-ac',name:'Nominal inverter capacity (kW)'},{id:'installed-dc',name:'Installed DC capacity (kWp)'}],
   gstInclusion:['Exclusive','Inclusive'],
   customerCategory:['','Residential','Commercial','Industrial','Agricultural'],
   materialCategory:(db.materialCategories||[]).map(item=>({id:item.name,name:item.name})),
@@ -695,34 +702,153 @@ function configFieldOptions(type){
 function quotationConfigInput(record,field){
  const [name,label,type,required]=field,value=record[name];
  if(type==='json')return textarea(name,label,value===undefined?'[]':JSON.stringify(value,null,2));
+ if(type==='priceSlabs')return '';
+ if(type==='materialPricingBasis'){
+  const options=materialPricingBasisOptions(record.materialCategory);
+  const current=value??(record.materialCode?'unit':defaultMaterialPricingBasis(record.materialCategory));
+  return select(name,label,options,current,Boolean(required));
+ }
  if(type==='textarea')return textarea(name,label,value||'');
- if(type==='status'||type==='systemType'||type==='panelClassification'||type==='systemCompatibility'||type==='phase'||type==='supplyScope'||type==='pricingMethod'||type==='gstInclusion'||type==='customerCategory'||type==='materialCategory'||type==='productCategory'||type==='kitCategoryId'||type==='systemConfigurationId'||type==='structureConfigurationId'||type==='bomTemplateId'||type==='customerPriceBookId'||type==='paymentTemplateId'||type==='gstProfileId'){
+ if(type==='status'||type==='systemType'||type==='panelClassification'||type==='systemCompatibility'||type==='phase'||type==='supplyScope'||type==='pricingMethod'||type==='packagePricingMethod'||type==='capacityBasis'||type==='gstInclusion'||type==='customerCategory'||type==='materialCategory'||type==='productCategory'||type==='kitCategoryId'||type==='systemConfigurationId'||type==='structureConfigurationId'||type==='bomTemplateId'||type==='customerPriceBookId'||type==='paymentTemplateId'||type==='gstProfileId'){
   const options=configFieldOptions(type);
-  return select(name,label,options.length?options:[''],value??(type==='status'?'Draft':''),Boolean(required));
+  const defaultValue=type==='status'?'Draft':type==='packagePricingMethod'?'Manual — fixed selling price':'';
+  return select(name,label,options.length?options:[''],value??defaultValue,Boolean(required));
  }
  if(type==='boolean')return select(name,label,[{id:'false',name:'No'},{id:'true',name:'Yes'}],value===true?'true':'false');
  const inputType=type==='number'||type==='computed'?'number':type==='date'?'date':'text';
  const extra=type==='number'||type==='computed'?`min="0" step="0.01" ${type==='computed'?'readonly':''}`:'';
  return input(name,label,value??'',inputType,Boolean(required),extra);
 }
+function materialPricingBasisOptions(category){
+ const basis=defaultMaterialPricingBasis(category);
+ const labels={
+  'solar-capacity-kwp':'Per kWp',
+  'inverter-capacity-kwh':'Per kWh',
+  'mounting-height-pair':'Per mounting structure at this height pair',
+  'cable-length-m':'Per metre',
+  'earthing-node':'Per earthing node',
+  unit:'Per material item'
+ };
+ return [...new Set([basis,'unit'])].map(id=>({id,name:labels[id]}));
+}
+function materialPricingUnit(basis){
+ return ({
+  'solar-capacity-kwp':'kWp',
+  'inverter-capacity-kwh':'kWh',
+  'mounting-height-pair':'structure at the selected height pair',
+  'cable-length-m':'metre',
+  'earthing-node':'earthing node',
+  unit:'item'
+ })[basis]||'item';
+}
+function bindMaterialPricingFields(root){
+ const category=root.querySelector('[name="materialCategory"]'),basis=root.querySelector('[name="pricingBasis"]');
+ if(!category||!basis)return;
+ if(!root.querySelector('[name="materialCode"]')?.value&&category.value){
+  const options=materialPricingBasisOptions(category.value);
+  basis.innerHTML=options.map(option=>`<option value="${esc(option.id)}">${esc(option.name)}</option>`).join('');
+  basis.value=defaultMaterialPricingBasis(category.value)
+ }
+ const update=()=>{
+  const selectedBasis=basis.value||'unit';
+  const dimensions={
+   capacityKwp:selectedBasis==='solar-capacity-kwp',
+   capacityKwh:selectedBasis==='inverter-capacity-kwh',
+   northHeight:selectedBasis==='mounting-height-pair',
+   southHeight:selectedBasis==='mounting-height-pair',
+   heightUnit:selectedBasis==='mounting-height-pair'
+  };
+  for(const [name,visible] of Object.entries(dimensions)){
+   const control=root.querySelector(`[name="${name}"]`);
+   if(control)control.closest('label').classList.toggle('hidden',!visible);
+  }
+  const price=root.querySelector('[name="customerUnitPrice"]');
+  if(price)price.closest('label').firstChild.textContent=selectedBasis==='inverter-capacity-kwh'
+   ?`Selling rate (₹ per kWh${root.querySelector('[name="capacityKwh"]')?.value?` for ${root.querySelector('[name="capacityKwh"]').value} kWh inverter`:''})`
+   :`Default selling rate (₹ per ${materialPricingUnit(selectedBasis)})`;
+  root.querySelectorAll('[data-price-slab-unit]').forEach(element=>{element.textContent=`Unit selling rate (₹ per ${materialPricingUnit(selectedBasis)})`});
+  const quantityPricing=root.querySelector('[data-material-quantity-pricing]');
+  if(quantityPricing)quantityPricing.classList.toggle('hidden',selectedBasis==='inverter-capacity-kwh');
+  const help=root.querySelector('[data-material-pricing-help]');
+  if(help)help.textContent=selectedBasis==='cable-length-m'
+   ?'Set a per-metre rate; cable BOM quantities are lengths in metres.'
+   :selectedBasis==='earthing-node'
+    ?'Set a per-node rate; earthing BOM quantities are node counts.'
+    :selectedBasis==='mounting-height-pair'
+     ?'This structure rate applies only to the entered north/south height pair and must match the selected structure.'
+     :selectedBasis==='solar-capacity-kwp'
+      ?'Set the panel capacity in kWp per item and a rate per kWp.'
+      :selectedBasis==='inverter-capacity-kwh'
+       ?'Set one rate per kWh for this exact inverter capacity. The rate is multiplied by the configured kWh; min/max quantity tiers do not apply.'
+       :'Quantity-based BOM pricing uses the saved per-item rate.';
+ };
+ category.addEventListener('change',()=>{
+  const options=materialPricingBasisOptions(category.value);
+  basis.innerHTML=options.map(option=>`<option value="${esc(option.id)}">${esc(option.name)}</option>`).join('');
+  basis.value=defaultMaterialPricingBasis(category.value);
+  update()
+ });
+ basis.addEventListener('change',update);
+ root.querySelector('[name="capacityKwh"]')?.addEventListener('input',update);
+ update()
+}
+function materialPriceSlabsEditor(record){
+ const slabs=Array.isArray(record.customerPriceSlabs)?record.customerPriceSlabs:[];
+ return `<div class="full" data-material-quantity-pricing><div class="panel-title">Quantity-based pricing</div><div class="panel-subtitle">A matching BOM quantity tier replaces the default selling rate for the selected price basis.</div><input type="hidden" name="customerPriceSlabs" value="${esc(JSON.stringify(slabs))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Minimum quantity</th><th>Maximum quantity</th><th data-price-slab-unit>Unit selling rate (₹)</th><th></th></tr></thead><tbody data-price-slab-rows></tbody></table></div><button class="btn subtle" type="button" data-add-price-slab>+ Add price slab</button></div>`;
+}
+function materialPriceSlabRows(slabs){
+ return slabs.map((slab,index)=>`<tr><td><input type="number" min="0.01" step="any" data-price-slab-index="${index}" data-price-slab-field="minimumQuantity" aria-label="Minimum quantity for price slab ${index+1}" value="${esc(slab.minimumQuantity??'')}"></td><td><input type="number" min="0.01" step="any" data-price-slab-index="${index}" data-price-slab-field="maximumQuantity" aria-label="Maximum quantity for price slab ${index+1}" value="${esc(slab.maximumQuantity??'')}"></td><td><input type="number" min="0" step="0.01" data-price-slab-index="${index}" data-price-slab-field="unitPrice" aria-label="Unit selling price for slab ${index+1}" value="${esc(slab.unitPrice??'')}"></td><td><button class="cell-action" type="button" data-remove-price-slab="${index}" aria-label="Remove price slab ${index+1}">Remove</button></td></tr>`).join('')
+}
+function bomTemplateItemRows(items,materials){
+ return items.map((item,index)=>`<tr data-bom-template-index="${index}"><td><select data-bom-template-field="materialId" aria-label="Material for BOM item ${index+1}"><option value="">Select material</option>${materials.map(material=>`<option value="${esc(material.id)}" ${item.materialId===material.id?'selected':''}>${esc(material.description)}${material.make?` · ${esc(material.make)}`:''}</option>`).join('')}</select></td><td><select data-bom-template-field="quantityMode" aria-label="Quantity method for BOM item ${index+1}"><option value="Fixed" ${item.quantityMode==='Fixed'?'selected':''}>Fixed</option><option value="Formula" ${item.quantityMode==='Formula'?'selected':''}>Formula</option><option value="Design" ${item.quantityMode==='Design'?'selected':''}>As per design</option></select></td><td><input type="number" min="0.01" step="any" data-bom-template-field="quantity" aria-label="Quantity for BOM item ${index+1}" value="${esc(item.quantity??'')}" ${item.quantityMode==='Formula'||item.quantityMode==='Design'?'disabled':''}>${item.quantityMode==='Formula'?`<select data-bom-template-field="formula" aria-label="Quantity formula for BOM item ${index+1}">${['Panel Quantity','Actual Solar Capacity','Inverter Quantity','Battery Quantity'].map(formula=>`<option value="${formula}" ${item.formula===formula?'selected':''}>${formula}</option>`).join('')}</select>`:''}</td><td><select data-bom-template-field="mandatory" aria-label="Requirement for BOM item ${index+1}"><option value="true" ${item.mandatory!==false?'selected':''}>Required</option><option value="false" ${item.mandatory===false?'selected':''}>Optional</option></select></td><td><button class="cell-action" type="button" data-remove-bom-template-item="${index}" aria-label="Remove BOM item ${index+1}">Remove</button></td></tr>`).join('')
+}
+function bomTemplateItemsEditor(sourceItems){
+ const items=Array.isArray(sourceItems)?sourceItems:[];
+ const materials=activeQuotationConfigurations('materialMaster');
+ const rows=bomTemplateItemRows(items,materials);
+ return `<div class="full"><div class="panel-title">Bill of Materials</div><div class="panel-subtitle">Choose reusable material records and set fixed, formula-based, or design quantities.</div><input type="hidden" name="items" value="${esc(JSON.stringify(items))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Material / service</th><th>Quantity method</th><th>Quantity / formula</th><th>Requirement</th><th></th></tr></thead><tbody data-bom-template-rows>${rows}</tbody></table></div>${materials.length?'':'<p class="muted-small">Add active records to Material Master before building a BOM.</p>'}<button class="btn subtle" type="button" data-add-bom-template-item ${materials.length?'':'disabled'}>+ Add item</button></div>`;
+}
+function bindMaterialPriceSlabEditor(root,initialSlabs){
+ const slabs=initialSlabs.map(slab=>({...slab})),list=root.querySelector('[data-price-slab-rows]'),field=root.querySelector('[name="customerPriceSlabs"]');
+ if(!list||!field)return;
+ const render=()=>{field.value=JSON.stringify(slabs);list.innerHTML=materialPriceSlabRows(slabs)};
+ list.addEventListener('input',event=>{const control=event.target.closest('[data-price-slab-field]');if(!control)return;slabs[Number(control.dataset.priceSlabIndex)][control.dataset.priceSlabField]=control.value;field.value=JSON.stringify(slabs)});
+ list.addEventListener('click',event=>{const button=event.target.closest('[data-remove-price-slab]');if(!button)return;slabs.splice(Number(button.dataset.removePriceSlab),1);render()});
+ root.querySelector('[data-add-price-slab]').addEventListener('click',()=>{slabs.push({minimumQuantity:'',maximumQuantity:'',unitPrice:''});render()});
+ render()
+}
+function bindBomTemplateItemsEditor(root,initialItems){
+ const items=initialItems.map((item,index)=>({...item,id:item.id||`BOM-${Date.now().toString(36)}-${index+1}`,displayOrder:num(item.displayOrder)||index+1,quantityMode:item.quantityMode||(item.quantity==='As per Design'?'Design':'Fixed'),mandatory:item.mandatory!==false})),list=root.querySelector('[data-bom-template-rows]'),field=root.querySelector('[name="items"]');
+ if(!list||!field)return;
+ const materials=activeQuotationConfigurations('materialMaster'),render=()=>{field.value=JSON.stringify(items);list.innerHTML=bomTemplateItemRows(items,materials)};
+ const update=(control)=>{const index=Number(control.closest('[data-bom-template-index]').dataset.bomTemplateIndex),name=control.dataset.bomTemplateField,item=items[index];if(name==='mandatory')item[name]=control.value==='true';else if(name==='quantity')item[name]=control.value===''?'':num(control.value);else item[name]=control.value};
+ list.addEventListener('input',event=>{const control=event.target.closest('[data-bom-template-field]');if(!control)return;update(control);field.value=JSON.stringify(items)});
+ list.addEventListener('change',event=>{const control=event.target.closest('[data-bom-template-field]');if(!control)return;update(control);if(['materialId','quantityMode'].includes(control.dataset.bomTemplateField))render();else field.value=JSON.stringify(items)});
+ list.addEventListener('click',event=>{const button=event.target.closest('[data-remove-bom-template-item]');if(!button)return;items.splice(Number(button.dataset.removeBomTemplateItem),1);render()});
+ root.querySelector('[data-add-bom-template-item]').addEventListener('click',()=>{items.push({id:`BOM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,materialId:'',quantityMode:'Fixed',quantity:1,mandatory:true,displayOrder:items.length+1});render()});
+ render()
+}
 function renderQuotationConfiguration(){
  const group=CONFIGURATION_GROUPS.find(item=>item.id===quotationConfigTab)||CONFIGURATION_GROUPS[1];
  quotationConfigTab=group.id;
- const tabs=CONFIGURATION_GROUPS.map(item=>`<button class="btn ${item.id===group.id?'primary':'subtle'}" type="button" data-config-tab="${item.id}">${esc(item.title)}</button>`).join('');
+ const stepTitles={materialMaster:'01 Material Master',systemConfigurations:'02 System Configuration',structureConfigurations:'03 Mounting Structures',bomTemplates:'04 BOM Templates',solarPackages:'05 Packages & Pricing',commercialSettings:'06 Commercial Settings'};
+ const tabs=CONFIGURATION_GROUPS.map(item=>`<button class="btn ${item.id===group.id?'primary':'subtle'}" type="button" data-config-tab="${item.id}">${stepTitles[item.id]}</button>`).join('');
  const renderModule=collection=>{
-  const module=QUOTATION_CONFIG_MODULES.find(item=>item.collection===collection),records=matching(db[collection]||[],item=>module.columns.map(field=>item[field]??'').join(' ')),canManage=canManageQuotationConfig(collection);
+  const module=QUOTATION_CONFIG_MODULES.find(item=>item.collection===collection),records=matching(db[collection]||[],item=>module.columns.map(field=>item[field]??'').join(' ')),canManage=canManageQuotationConfig(collection),currentPackages=collection==='solarPackages'?new Map(activeSolarPackages().map(item=>[item.id,item])):null;
   const addLabel=collection==='solarPackages'?'package':module.title.replace(/s$/,'');
   const actions=canManage?`<button class="btn subtle" type="button" data-new-quotation-config="${collection}">+ Add ${esc(addLabel)}</button>${collection==='customerPriceBooks'?'<button class="btn subtle" type="button" data-export-pricebook>Export CSV</button><button class="btn subtle" type="button" data-pricebook-bulk>Bulk update</button><label class="btn subtle quote-logo-upload">Import CSV<input type="file" data-import-pricebook accept=".csv,text/csv"></label>':''}${collection==='solarPackages'?'<button class="btn subtle" type="button" data-export-solar-packages>Export CSV</button><label class="btn subtle quote-logo-upload">Import CSV<input type="file" data-import-solar-packages accept=".csv,text/csv"></label>':''}`:'<span class="muted-small">Read only · configuration changes are restricted by role</span>';
-  const headers=[...module.columns.map(field=>field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase())),'Action'];
-  const body=records.map(record=>`<tr>${module.columns.map(field=>`<td>${field==='status'?tag(record[field]||'Draft'):esc(Array.isArray(record[field])?record[field].length+' configured':record[field]??'—')}</td>`).join('')}<td>${canManage?`${['bomTemplates','solarPackages'].includes(collection)?`<button class="cell-action" data-clone-quotation-config="${collection}" data-id="${esc(record.id)}">Duplicate</button>`:''}<button class="cell-action" data-edit-quotation-config="${collection}" data-id="${esc(record.id)}">Update</button>`:'Read only'}</td></tr>`).join('');
+  const headers=[...module.columns.map(field=>collection==='materialMaster'&&field==='customerUnitPrice'?'Selling rate / basis':field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase())),'Action'];
+  const body=records.map(record=>`<tr>${module.columns.map(field=>`<td>${field==='status'?tag(record[field]||'Draft'):field==='customerUnitPrice'&&collection==='materialMaster'?`${money(record[field])} / ${esc(materialPricingUnit(record.pricingBasis||'unit'))}`:field==='customerSellingPrice'?collection==='solarPackages'&&record.pricingMethod===SOLAR_PACKAGE_PRICING_METHODS[0]?(currentPackages.has(record.id)?money(currentPackages.get(record.id).customerSellingPrice):'—'):money(record[field]):esc(Array.isArray(record[field])?record[field].length+' configured':record[field]??'—')}</td>`).join('')}<td>${canManage?`${['bomTemplates','solarPackages'].includes(collection)?`<button class="cell-action" data-clone-quotation-config="${collection}" data-id="${esc(record.id)}">Duplicate</button>`:''}<button class="cell-action" data-edit-quotation-config="${collection}" data-id="${esc(record.id)}">Update</button>`:'Read only'}</td></tr>`).join('');
   return `<section class="panel"><div class="table-top"><div><div class="panel-title">${esc(module.title)} <span class="muted-small">(${records.length})</span></div><div class="panel-subtitle">${collection==='solarPackages'?'Each package links its capacity, materials, scope, customer price and GST for one-step quotation selection.':'Active records are available to quotation creation; draft and inactive entries are not used.'}</div></div><div class="head-actions">${actions}</div></div>${table(headers,body)}</section>`;
  };
  let content='';
- if(group.id==='materialMaster')content=`<div class="info-note">Manage categories and the reusable material catalogue together. Material warranties are copied into package quotations from the master record.</div>${renderModule('materialCategories')}${renderModule('materialMaster')}`;
- else if(group.id==='solarPackages')content=`<div class="info-note">Create a package by linking an active kit category, system capacity, structure/scope, BOM and customer price. Sales users can select the package directly; duplicate it to create another capacity or price variant. Existing detailed configuration records remain available below.</div>${renderSolarKitsPanel()}${renderModule('solarPackages')}<details class="panel"><summary class="panel-title">Advanced package components</summary><div class="info-note">Use these sections to maintain the reusable categories, system capacities, structures, materials lists and optional upgrades referenced by packages.</div>${group.modules.slice(1).map(renderModule).join('')}</details>`;
- else if(group.id==='commercialSettings')content=`<div class="info-note">Keep tax, subsidy and payment defaults together. Confirm current statutory and scheme requirements before activating settings.</div>${group.modules.map(renderModule).join('')}`;
- else content=`<div class="info-note">Reusable customer-facing terms and proposal defaults. Material warranty information is drawn from Material Master.</div>${renderModule('quotationTemplates')}`;
- return `<div class="panel"><div class="panel-title">Quotation configuration</div><div class="panel-subtitle">Four focused work areas for reusable quotation data. Configuration changes are tenant-specific and included in quotation audit history.</div><div class="config-tabs">${tabs}</div></div>${content}`;
+ if(group.id==='materialMaster')content=`<div class="info-note">Manage equipment and installation services in one catalogue. Set panel rates per kWp, inverter rates per kWh, structure rates for a north/south height pair, cable rates per metre, and earthing rates per node. BOM quantities apply these rates to automatic package pricing. The supplied PDFs list package totals, not component unit prices; enter approved rates before using automatic BOM pricing.</div>${renderModule('materialCategories')}${renderModule('materialMaster')}`;
+ else if(group.id==='systemConfigurations')content=`<div class="info-note">Configure system type, nominal inverter capacity, panel wattage/count, actual DC capacity, phase and battery mapping independently. Panel-count examples are defaults only; verify inverter, string and grid compatibility before approval.</div>${renderModule('systemConfigurations')}`;
+ else if(group.id==='structureConfigurations')content=`<div class="info-note">Configure structure scope and north/south heights. Reference dimensions (standard 4/2.5 ft; high-raised 8.5/7 ft) are illustrative only and do not replace site survey or engineering approval.</div>${renderModule('structureConfigurations')}`;
+ else if(group.id==='bomTemplates')content=`<div class="info-note">Build reusable BOMs with tenant-managed materials, quantity rules and compatibility. Required protection equipment and cable sizing must be resolved by engineering; do not assume they are included.</div>${renderModule('bomTemplates')}`;
+ else if(group.id==='solarPackages')content=`<div class="info-note">Create packages with a reusable Bill of Materials. Choose automatic pricing from BOM selling rates or set a fixed customer price; existing packages without a pricing method remain fixed-price.</div>${renderModule('solarPackages')}${renderModule('kitCategories')}${renderModule('customerPriceBooks')}${renderSolarKitsPanel()}${renderModule('optionalUpgrades')}`;
+ else content=`<div class="info-note">Configure GST, subsidy eligibility, payment milestones, quotation validity and customer-facing terms. Confirm statutory and scheme requirements before activating settings.</div>${group.modules.map(renderModule).join('')}`;
+ return `<div class="panel"><div class="panel-title">Quotation configuration</div><div class="panel-subtitle">Set up materials, package pricing and commercial defaults, then create a customer quotation. Configuration changes are tenant-specific and included in quotation audit history.</div><div class="config-tabs">${tabs}<button class="btn primary" type="button" data-start-quotation>04 Create Quotation →</button></div></div>${content}`;
 }
 function downloadPriceBookCsv(){
  const fields=['id',...QUOTATION_CONFIG_MODULES.find(module=>module.collection==='customerPriceBooks').fields.map(field=>field[0])];
@@ -817,7 +943,7 @@ async function importSolarPackagesCsv(file){
   record.status=record.status||'Draft';
   const id=values.id||'',existing=db.solarPackages.find(item=>item.id===id);
   if(existing&&existing.status!=='Draft'){
-   const lockedFields=['kitCategoryId','systemConfigurationId','structureConfigurationId','bomTemplateId','customerSellingPrice','gstProfileId','gstInclusion','effectiveFrom'];
+   const lockedFields=['kitCategoryId','systemConfigurationId','structureConfigurationId','bomTemplateId','customerSellingPrice','pricingMethod','markupPercent','marginPercent','ratePerKw','capacityBasis','allowBelowCost','belowCostReason','gstProfileId','gstInclusion','effectiveFrom'];
    if(lockedFields.some(field=>JSON.stringify(record[field]??'')!==JSON.stringify(existing[field]??'')))throw Error(`Package ${existing.name} has already been activated. Duplicate it to create a new effective-dated version; only status and end date may be updated.`);
   }
   return{id,record:validateQuotationConfiguration('solarPackages',record,id)}
@@ -841,6 +967,33 @@ function validateQuotationConfiguration(collection,record,existingId){
    record.productCategory=['Solar PV Module','On-grid Inverter','Hybrid Inverter'].includes(record.materialCategory)
     ?(['Budget','Standard','Premium'].includes(record.productCategory)?record.productCategory:'Standard')
     :'Standard';
+   record.pricingBasis=record.pricingBasis||defaultMaterialPricingBasis(record.materialCategory);
+   const validPricingBases=[defaultMaterialPricingBasis(record.materialCategory),'unit'];
+   if(!validPricingBases.includes(record.pricingBasis))throw Error('Choose a price basis that matches the material category.');
+   for(const [field,label] of [['customerUnitPrice','Default selling price'],['purchaseCost','Purchase cost']]){
+    if(record[field]!==''&&(!Number.isFinite(num(record[field]))||num(record[field])<0))throw Error(`${label} must be a non-negative amount.`);
+   }
+   for(const [field,label] of [['capacityKwp','Panel capacity'],['capacityKwh','Inverter capacity'],['northHeight','North-side height'],['southHeight','South-side height']]){
+    if(record[field]!==''&&(!Number.isFinite(num(record[field]))||num(record[field])<=0))throw Error(`${label} must be greater than zero.`);
+   }
+   if(record.pricingBasis==='inverter-capacity-kwh')record.customerPriceSlabs=[];
+   else{
+    if(!Array.isArray(record.customerPriceSlabs))record.customerPriceSlabs=[];
+    record.customerPriceSlabs=record.customerPriceSlabs.slice().sort((a,b)=>num(a.minimumQuantity)-num(b.minimumQuantity));
+    for(let index=0;index<record.customerPriceSlabs.length;index++){
+     const slab=record.customerPriceSlabs[index];
+     if(!Number.isFinite(num(slab.minimumQuantity))||!Number.isFinite(num(slab.maximumQuantity))||!Number.isFinite(num(slab.unitPrice))||num(slab.minimumQuantity)<=0||num(slab.maximumQuantity)<num(slab.minimumQuantity)||num(slab.unitPrice)<=0||index&&num(slab.minimumQuantity)<=num(record.customerPriceSlabs[index-1].maximumQuantity))throw Error('Quantity price slabs need positive, non-overlapping quantity ranges and unit prices.');
+     slab.minimumQuantity=num(slab.minimumQuantity);slab.maximumQuantity=num(slab.maximumQuantity);slab.unitPrice=num(slab.unitPrice)
+    }
+   }
+   const hasSellingPrice=num(record.customerUnitPrice)>0||record.customerPriceSlabs.some(slab=>num(slab.unitPrice)>0);
+   if(hasSellingPrice&&record.pricingBasis==='solar-capacity-kwp'&&num(record.capacityKwp)<=0)throw Error('Enter the panel capacity in kWp before setting a selling rate.');
+   if(hasSellingPrice&&record.pricingBasis==='inverter-capacity-kwh'&&num(record.capacityKwh)<=0)throw Error('Enter the inverter capacity in kWh before setting a selling rate.');
+   if(hasSellingPrice&&record.pricingBasis==='mounting-height-pair'){
+    if(num(record.northHeight)<=0||num(record.southHeight)<=0||!['ft','m'].includes(String(record.heightUnit||'').trim().toLowerCase()))throw Error('Enter both mounting heights and choose ft or m before setting a selling rate.');
+   }
+   if(hasSellingPrice&&record.pricingBasis==='cable-length-m'&&!['m','meter','meters','metre','metres'].includes(String(record.uom||'').trim().toLowerCase()))throw Error('Use a meter-based unit for cable pricing.');
+   if(hasSellingPrice&&record.pricingBasis==='earthing-node'&&!['no','nos','node','nodes','pc','pcs','piece','pieces','unit','units'].includes(String(record.uom||'').trim().toLowerCase().replace(/\./g,'')))throw Error('Use a count-based unit for earthing node pricing.');
   }
  if(collection==='systemConfigurations'){
   if(num(record.nominalCapacityKw)<=0||num(record.panelWattageWp)<=0||!Number.isInteger(num(record.panelQuantity))||num(record.panelQuantity)<=0||num(record.inverterCapacityKw)<=0||!Number.isInteger(num(record.inverterQuantity))||num(record.inverterQuantity)<=0)throw Error('System configurations need positive capacities and whole panel/inverter quantities.');
@@ -857,6 +1010,8 @@ function validateQuotationConfiguration(collection,record,existingId){
    ids.add(item.id);
    if(!['Fixed','Formula','Design','User Input'].includes(item.quantityMode))throw Error('Choose a supported BOM quantity mode for each item.');
    if(item.mandatory!==false&&!item.quantityMode)throw Error('Mandatory BOM items need a quantity mode.');
+   if(item.quantityMode==='Fixed'&&(!Number.isFinite(num(item.quantity))||num(item.quantity)<=0))throw Error('Fixed BOM quantities must be positive.');
+   if(item.quantityMode==='Formula'&&!['Panel Quantity','Actual Solar Capacity','Inverter Quantity','Battery Quantity'].includes(item.formula))throw Error('Choose a supported formula for every formula-based BOM item.');
   }
  }
  if(collection==='customerPriceBooks'){
@@ -878,7 +1033,15 @@ function validateQuotationConfiguration(collection,record,existingId){
   const category=db.kitCategories.find(item=>item.id===record.kitCategoryId),system=db.systemConfigurations.find(item=>item.id===record.systemConfigurationId),structure=db.structureConfigurations.find(item=>item.id===record.structureConfigurationId),template=db.bomTemplates.find(item=>item.id===record.bomTemplateId),gstProfile=db.gstProfiles.find(item=>item.id===record.gstProfileId);
   if(!category||!system||!structure||!template||!gstProfile)throw Error('Select an existing kit category, system, structure, BOM and GST profile for this package.');
   if(system.systemType!==template.systemType||system.id!==template.systemConfigurationId||category.id!==template.kitCategoryId||structure.id!==template.structureConfigurationId||system.panelClassification!==template.panelClassification||system.phase!==template.phase||structure.supplyScope!==template.supplyScope)throw Error('The package category, system, structure and BOM must describe the same configuration.');
-  if(!Number.isFinite(num(record.customerSellingPrice))||num(record.customerSellingPrice)<=0)throw Error('Enter a customer selling price greater than zero.');
+  record.pricingMethod=record.pricingMethod||SOLAR_PACKAGE_PRICING_METHODS[3];
+  if(!SOLAR_PACKAGE_PRICING_METHODS.includes(record.pricingMethod))throw Error('Choose a supported package pricing method.');
+  record.capacityBasis=record.capacityBasis||'nominal-ac';
+  const calculatedPriceMethods=[SOLAR_PACKAGE_PRICING_METHODS[0],SOLAR_PACKAGE_PRICING_METHODS[1],SOLAR_PACKAGE_PRICING_METHODS[2],SOLAR_PACKAGE_PRICING_METHODS[4]];
+  if(calculatedPriceMethods.includes(record.pricingMethod)){
+   if(record.status==='Active')record.customerSellingPrice=calculateSolarPackageBomPrice(record,today(),record);
+   else record.customerSellingPrice=0;
+  }else if(!Number.isFinite(num(record.customerSellingPrice))||num(record.customerSellingPrice)<=0)throw Error('Enter a customer selling price greater than zero.');
+  if(record.allowBelowCost===true&&!String(record.belowCostReason||'').trim())throw Error('An approved below-cost price needs a reason.');
   if(!['Inclusive','Exclusive'].includes(record.gstInclusion))throw Error('Choose whether the customer selling price includes GST.');
   if(record.status==='Active'&&[category,system,structure,template,gstProfile].some(item=>item.status!=='Active'))throw Error('Activate all linked package components and GST profile before activating this package.');
   if(record.effectiveTo&&record.effectiveFrom&&record.effectiveTo<record.effectiveFrom)throw Error('Package end date cannot be before its start date.');
@@ -911,11 +1074,16 @@ function openQuotationConfigRecord(collection,existing,clone=false){
  const module=QUOTATION_CONFIG_MODULES.find(item=>item.collection===collection);
  if(!module||!canManageQuotationConfig(collection)){toast('You do not have permission to change this quotation configuration.',true);return}
  const source=clone?{...existing,name:`${existing?.name||'Configuration'} copy`,status:'Draft'}:existing||{};
- const fields=module.fields.map(field=>quotationConfigInput(source,field)).join('');
+ const fields=module.fields.map(field=>{
+  const [name,,type]=field;
+  if(collection==='materialMaster'&&type==='priceSlabs')return materialPriceSlabsEditor(source);
+  if(collection==='bomTemplates'&&name==='items')return bomTemplateItemsEditor(source.items);
+  return quotationConfigInput(source,field)
+ }).join('')+(collection==='materialMaster'?'<div class="full info-note" data-material-pricing-help></div>':'')+(collection==='solarPackages'?'<div class="full info-note" data-auto-package-price-hint>Manual pricing keeps the entered fixed selling price.</div>':'');
  openModal(`${clone?'Clone':existing?'Update':'Create'} ${module.title}`,`Changes are saved to this company and included in quotation audit history.`,fields,async values=>{
   const record={...(clone?{}:source)};
   for(const [name,,type] of module.fields){
-   if(type==='json'){
+   if(type==='json'||type==='priceSlabs'){
     try{record[name]=JSON.parse(values[name]||'[]')}catch{throw Error(`${name} must contain valid JSON.`)}
    }else if(type==='boolean')record[name]=values[name]==='true';
    else if(type==='number')record[name]=values[name]===''?'':num(values[name]);
@@ -932,16 +1100,64 @@ function openQuotationConfigRecord(collection,existing,clone=false){
    if(lockedFields.some(field=>JSON.stringify(record[field]??'')!==JSON.stringify(existing[field]??'')))throw Error('Active customer prices are immutable. Clone the entry to create a new effective-dated price; only status and end date may be updated.');
   }
   if(collection==='solarPackages'&&!clone&&existing&&existing.status!=='Draft'){
-   const lockedFields=['kitCategoryId','systemConfigurationId','structureConfigurationId','bomTemplateId','customerSellingPrice','gstProfileId','gstInclusion','effectiveFrom'];
-   if(lockedFields.some(field=>JSON.stringify(record[field]??'')!==JSON.stringify(existing[field]??'')))throw Error('Package pricing and configuration are immutable after activation. Duplicate the package to create a new effective-dated version; only status and end date may be updated.');
+   const lockedFields=['kitCategoryId','systemConfigurationId','structureConfigurationId','bomTemplateId','pricingMethod','markupPercent','marginPercent','ratePerKw','capacityBasis','allowBelowCost','belowCostReason','customerSellingPrice','gstProfileId','gstInclusion','effectiveFrom'];
+   if(lockedFields.some(field=>JSON.stringify(record[field]??'')!==JSON.stringify(field==='pricingMethod'?(existing[field]||SOLAR_PACKAGE_PRICING_METHODS[3]):existing[field]??'')))throw Error('Package pricing and configuration are immutable after activation. Duplicate the package to create a new effective-dated version; only status and end date may be updated.');
   }
   validateQuotationConfiguration(collection,record,clone?'':existing?.id);
   record.shared=true;record.assignedTo=uid();record.updatedAt=stamp();record.updatedBy=uid();
   if(!existing||clone){record.createdAt=stamp();record.createdBy=uid()}
   await writeRecord(collection,record,clone?'':existing?.id);
  },existing&&!clone?{recordType:'quotationConfig',recordId:existing.id}:null)
+ const root=$('#modal-root');
+ if(collection==='materialMaster'){bindMaterialPriceSlabEditor(root,Array.isArray(source.customerPriceSlabs)?source.customerPriceSlabs:[]);bindMaterialPricingFields(root)}
+ if(collection==='bomTemplates')bindBomTemplateItemsEditor(root,Array.isArray(source.items)?source.items:[]);
+ if(collection==='solarPackages'){
+  const method=root.querySelector('[name="pricingMethod"]'),price=root.querySelector('[name="customerSellingPrice"]'),hint=root.querySelector('[data-auto-package-price-hint]'),categoryPick=root.querySelector('[name="kitCategoryId"]'),systemPick=root.querySelector('[name="systemConfigurationId"]'),structurePick=root.querySelector('[name="structureConfigurationId"]'),bomPick=root.querySelector('[name="bomTemplateId"]');
+  const recalculate=()=>{
+   const inputs={markupPercent:root.querySelector('[name="markupPercent"]'),marginPercent:root.querySelector('[name="marginPercent"]'),ratePerKw:root.querySelector('[name="ratePerKw"]'),capacityBasis:root.querySelector('[name="capacityBasis"]'),allowBelowCost:root.querySelector('[name="allowBelowCost"]'),belowCostReason:root.querySelector('[name="belowCostReason"]')};
+   const dynamicFields={markupPercent:method.value===SOLAR_PACKAGE_PRICING_METHODS[1],marginPercent:method.value===SOLAR_PACKAGE_PRICING_METHODS[2],ratePerKw:method.value===SOLAR_PACKAGE_PRICING_METHODS[4],capacityBasis:method.value===SOLAR_PACKAGE_PRICING_METHODS[4]};
+   for(const [name,visible] of Object.entries(dynamicFields)){const control=inputs[name];if(control)control.closest('label').classList.toggle('hidden',!visible)}
+   const calculated=method.value!==SOLAR_PACKAGE_PRICING_METHODS[3];price.readOnly=calculated;
+   if(!calculated){hint.textContent='Manual fixed pricing uses the entered package price.';return}
+   try{
+    const total=calculateSolarPackageBomPrice({
+     systemConfigurationId:root.querySelector('[name="systemConfigurationId"]').value,
+     structureConfigurationId:root.querySelector('[name="structureConfigurationId"]').value,
+     bomTemplateId:root.querySelector('[name="bomTemplateId"]').value,
+     pricingMethod:method.value,
+     markupPercent:inputs.markupPercent?.value,
+     marginPercent:inputs.marginPercent?.value,
+     ratePerKw:inputs.ratePerKw?.value,
+     capacityBasis:inputs.capacityBasis?.value,
+     customerSellingPrice:price.value,
+     allowBelowCost:inputs.allowBelowCost?.value==='true',
+     belowCostReason:inputs.belowCostReason?.value
+    },today(),{
+     pricingMethod:method.value,
+     markupPercent:inputs.markupPercent?.value,
+     marginPercent:inputs.marginPercent?.value,
+     ratePerKw:inputs.ratePerKw?.value,
+     capacityBasis:inputs.capacityBasis?.value,
+     customerSellingPrice:price.value,
+     allowBelowCost:inputs.allowBelowCost?.value==='true',
+     belowCostReason:inputs.belowCostReason?.value
+    });
+    price.value=String(total);hint.textContent=`Calculated package price: ${money(total)}.`
+   }catch(error){price.value='';hint.textContent=error.message||'Complete the BOM and material selling rates to calculate this package.'}
+  };
+  const refreshBomOptions=()=>{
+   const system=db.systemConfigurations.find(item=>item.id===systemPick.value),structure=db.structureConfigurations.find(item=>item.id===structurePick.value),previousBom=bomPick.value;
+   const matches=system&&structure?matchingBomTemplates({kitCategoryId:categoryPick.value,systemConfigurationId:system.id,systemType:system.systemType,panelClassification:system.panelClassification,phase:system.phase,batteryConfiguration:batteryConfigurationForSystem(system),structureConfigurationId:structure.id,supplyScope:structure.supplyScope}):[];
+   bomPick.innerHTML=`<option value="">${matches.length?'Select matching active BOM':'No active BOM matches this package'}</option>${matches.map(item=>`<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}`;
+   bomPick.value=matches.some(item=>item.id===previousBom)?previousBom:matches[0]?.id||'';recalculate()
+  };
+  method.addEventListener('change',recalculate);
+  [...Object.values({markup:root.querySelector('[name="markupPercent"]'),margin:root.querySelector('[name="marginPercent"]'),rate:root.querySelector('[name="ratePerKw"]'),basis:root.querySelector('[name="capacityBasis"]'),belowCost:root.querySelector('[name="allowBelowCost"]'),reason:root.querySelector('[name="belowCostReason"]')})].filter(Boolean).forEach(control=>{control.addEventListener('input',recalculate);control.addEventListener('change',recalculate)});
+  [categoryPick,systemPick,structurePick].forEach(control=>control.addEventListener('change',refreshBomOptions));
+  refreshBomOptions()
+ }
  if(collection==='systemConfigurations'){
-  const root=$('#modal-root'),wattage=root.querySelector('[name="panelWattageWp"]'),quantity=root.querySelector('[name="panelQuantity"]'),actual=root.querySelector('[name="actualSolarCapacityKw"]');
+  const wattage=root.querySelector('[name="panelWattageWp"]'),quantity=root.querySelector('[name="panelQuantity"]'),actual=root.querySelector('[name="actualSolarCapacityKw"]');
   const updateActualCapacity=()=>{actual.value=num(wattage.value)>0&&num(quantity.value)>0?(num(wattage.value)*num(quantity.value)/1000).toFixed(3):''};
   wattage.addEventListener('input',updateActualCapacity);quantity.addEventListener('input',updateActualCapacity);updateActualCapacity();
  }
@@ -1219,14 +1435,19 @@ function openModal(title,subtitle,fields,onSave,recordMeta,submitLabel='Save rec
   };
   const updateConfiguredPreview=()=>{
    const lead=leadOf(root.querySelector('[name="leadId"]')?.value),values=configuredValues();
-   if(!lead||!values.systemConfigurationId||!values.kitCategoryId||!values.structureConfigurationId){configPreview.textContent='Choose an active category, system capacity and structure to find its configured BOM and price.';return}
+   if(!lead||!values.systemConfigurationId||!values.kitCategoryId||!values.structureConfigurationId){configPreview.innerHTML='Choose an active category, system capacity and structure to find its configured BOM and price.';return}
    try{
     const config=buildConfiguredQuote(values,lead,JSON.parse(bomUserField.value||'{}'));
-     configPreview.textContent=`${config.category.name}: package price ${money(config.configuredPrice)} (${config.solarPackage.gstInclusion.toLowerCase()} GST); total with GST ${money(config.tax.total)} at ${config.tax.effectiveRate.toFixed(2)}%. ${config.bom.length} BOM materials · estimated subsidy ${money(config.subsidy.amount)}.`;
+    const bomRows=config.bom.map(item=>{
+     const quantity=Number(item.quantity),unitPrice=num(item.customerUnitPrice),hasUnitPrice=Number.isFinite(unitPrice)&&unitPrice>0;
+     const lineTotal=!Number.isFinite(quantity)?'As per design':hasUnitPrice?money(quantity*unitPrice):'Not itemized';
+     return `<tr><td><strong>${esc(item.description)}</strong><small>${esc([item.make,item.capacity].filter(Boolean).join(' · ')||item.uom||'')}</small></td><td>${esc(item.quantity)}${item.uom?` ${esc(item.uom)}`:''}</td><td>${hasUnitPrice?money(unitPrice):'—'}</td><td>${lineTotal}</td></tr>`
+    }).join('');
+    configPreview.innerHTML=`<div class="quote-preview-summary"><div><span>Package price</span><strong>${money(config.configuredPrice)}</strong></div><div><span>GST (${config.tax.effectiveRate.toFixed(2)}%)</span><strong>${money(config.tax.taxAmount)}</strong></div><div><span>Customer total</span><strong>${money(config.tax.total)}</strong></div><div><span>Subsidy estimate</span><strong>${money(config.subsidy.amount)}</strong></div><div class="quote-preview-payable"><span>Estimated after subsidy</span><strong>${money(Math.max(0,config.tax.total-config.subsidy.amount))}</strong></div></div><div class="table-scroll quote-preview-table-wrap"><table class="table quote-preview-table"><thead><tr><th>Material / service</th><th>Quantity</th><th>Unit selling price</th><th>Line total</th></tr></thead><tbody>${bomRows||'<tr><td colspan="4">No displayable BOM items.</td></tr>'}</tbody></table></div><p class="muted-small">${esc(config.category.name)} · ${esc(config.system.name)} · ${esc(config.structure.name)} · ${config.bom.length} BOM items. Subsidy is an estimate only.</p>`;
     if(quotationPriceField&&quotationPriceField.dataset.manual!=='true'){
      quotationPriceField.value=Math.round((config.tax.total+Number.EPSILON)*100)/100;
     }
-   }catch(error){configPreview.textContent=error.message||'Complete the configured selection to preview price and tax.'}
+   }catch(error){configPreview.innerHTML=esc(error.message||'Complete the configured selection to preview price and tax.')}
   };
   packagePick.addEventListener('change',()=>{
    const selected=solarPackages.find(item=>item.id===packagePick.value);if(!selected)return;
@@ -1362,8 +1583,48 @@ function openSolarKit(existing){
  renderItems()
 }
 function activeQuotationConfigurations(collection,date=today()){return (db[collection]||[]).filter(record=>record.status==='Active'&&(!record.effectiveFrom||record.effectiveFrom<=date)&&(!record.effectiveTo||record.effectiveTo>=date))}
+function calculateSolarPackageBomPrice(solarPackage,date=today(),pricing=solarPackage){
+ const system=activeQuotationConfigurations('systemConfigurations',date).find(item=>item.id===solarPackage.systemConfigurationId);
+ const structure=activeQuotationConfigurations('structureConfigurations',date).find(item=>item.id===solarPackage.structureConfigurationId);
+ const template=activeQuotationConfigurations('bomTemplates',date).find(item=>item.id===solarPackage.bomTemplateId);
+ if(!system||!structure||!template)throw Error('Automatic package pricing needs active system, structure and BOM records.');
+ const materials=activeQuotationConfigurations('materialMaster',date),materialMap=new Map(materials.map(item=>[item.id,item]));
+ const bom=buildConfiguredBom(template,system,materials,structure);
+ const method=pricing?.pricingMethod||SOLAR_PACKAGE_PRICING_METHODS[0];
+ const costBased=[SOLAR_PACKAGE_PRICING_METHODS[1],SOLAR_PACKAGE_PRICING_METHODS[2],SOLAR_PACKAGE_PRICING_METHODS[3],SOLAR_PACKAGE_PRICING_METHODS[4]].includes(method);
+ const lines=bom.map(item=>{
+  const material=materialMap.get(item.materialId);
+  const unitCost=resolveMaterialUnitPrice({...material,customerUnitPrice:material?.purchaseCost||0,customerPriceSlabs:[]},item.quantity);
+  if(costBased&&unitCost<=0)throw Error(`Enter a positive purchase cost for ${item.description} before using cost-based package pricing.`);
+  return {description:item.description,quantity:item.quantity,unitCost,unitSellingPrice:item.customerUnitPrice};
+ });
+ if(pricing?.allowBelowCost===true&&!String(pricing.belowCostReason||'').trim())throw Error('An approved below-cost price needs a reason.');
+ const capacityBasis=pricing?.capacityBasis||'nominal-ac';
+ const capacityKw=capacityBasis==='installed-dc'?num(system.actualSolarCapacityKw):num(system.nominalCapacityKw);
+ const methods={
+  [SOLAR_PACKAGE_PRICING_METHODS[0]]:'material-selling-prices',
+  [SOLAR_PACKAGE_PRICING_METHODS[1]]:'cost-plus-markup',
+  [SOLAR_PACKAGE_PRICING_METHODS[2]]:'target-gross-margin',
+  [SOLAR_PACKAGE_PRICING_METHODS[3]]:'fixed-package-price',
+  [SOLAR_PACKAGE_PRICING_METHODS[4]]:'per-kw'
+ };
+ return calculateQuotationPricing({
+  pricingMethod:methods[method],
+  lines,
+  markupPercent:pricing?.markupPercent,
+  marginPercent:pricing?.marginPercent,
+  fixedPrice:pricing?.customerSellingPrice,
+  capacityKw,
+  ratePerKw:pricing?.ratePerKw,
+  allowBelowCost:pricing?.allowBelowCost===true
+ }).grossSellingPrice
+}
 function activeSolarPackages(date=today()){
  const packages=activeQuotationConfigurations('solarPackages',date).flatMap(item=>{
+  if([SOLAR_PACKAGE_PRICING_METHODS[0],SOLAR_PACKAGE_PRICING_METHODS[1],SOLAR_PACKAGE_PRICING_METHODS[2],SOLAR_PACKAGE_PRICING_METHODS[4]].includes(item.pricingMethod)){
+   try{return [{...item,customerSellingPrice:calculateSolarPackageBomPrice(item,date)}]}
+   catch(error){console.warn(`Ignoring solar package "${item.name}" with an invalid automatic BOM price: ${error.message||error}`);return []}
+  }
   if(num(item.customerSellingPrice)>0)return [item];
   const book=db.customerPriceBooks.find(price=>price.id===item.customerPriceBookId),system=db.systemConfigurations.find(config=>config.id===item.systemConfigurationId);
   if(!book||!system){console.warn(`Ignoring solar package "${item.name}" because its legacy price or system is missing.`);return []}
@@ -1449,26 +1710,36 @@ function openQuote(existing,revision=false){
  const initialLines=(q.lineItems||((q.productName||q.price)?[{productId:q.productId||'',productName:q.productName||q.systemType||'Solar project item',quantity:num(q.quantity)||1,unit:q.unit||'',unitPrice:num(q.unitPrice??q.taxableValue??q.price)}]:[])).map(item=>({...item,productId:item.productId||'',productName:item.productName||item.description||'Solar project item',quantity:num(item.quantity)||1,unit:item.unit||'',unitPrice:num(item.unitPrice??item.taxableValue??item.price),components:Array.isArray(item.components)?item.components:undefined}));
  const savedPriceOverride=q.configurationSnapshot?.priceOverride;
  const fields=`
-  ${select('leadId','Select Lead',leadChoices,q.leadId||leadChoices[0]?.id||'')}
-  ${select('solarPackageId','Solar package and customer price',packageChoices,selectedSolarPackage?.id||'',true)}
-  ${select('kitCategoryId','Solar kit category',categories.map(item=>({id:item.id,name:item.name})),primaryCategoryId,true)}
-  ${select('status','Quotation status',[...QUOTESTATUS.filter(status=>status!=='Accepted').map(status=>({id:status,name:status})),{id:'Accepted',name:'Confirmed'}],q.status||'Draft',false)}
-  ${select('systemType','System type',systemTypeOptions,systemType,true)}
-  ${select('systemConfigurationId','System Capacity (kWp)',[{id:'',name:'Select a system capacity'},...systemOptions],selectedSystem?.id||'',true)}
-  ${select('structureConfigurationId','Supply scope / mounting structure',structureOptions,selectedStructure?.id||'',true)}
-  <div class="full${batteryConfiguration?'':' hidden'}" data-battery-configuration>${input('batteryConfiguration','Battery configuration (if applicable)',batteryConfiguration,'text',false,'readonly')}</div>
-  ${select('bomTemplateId','Bill of Materials template',[{id:'',name:bomOptions.length?'Select active BOM template':'No active BOM matches this selection'},...bomOptions],bomSelection,true)}
-  ${input('quotationPrice','Quotation price (₹)',savedPriceOverride?.amount??'','number',true,businessManager()?'min="0.01" step="0.01"':'readonly min="0.01" step="0.01"')}
-  ${businessManager()?input('priceOverrideReason','Authorized price override reason',savedPriceOverride?.reason||'','text',false,'maxlength="500"'):''}
-  <div class="full muted-small">The package price is fixed by Solar Packages & Pricing. Only a Business Owner may override it, with a recorded reason.</div>
-  <div class="full"><div class="panel-title">Package preview</div><div class="info-note" data-configured-quote-preview>Select an active package to load its materials, selling price, tax, subsidy and payment defaults.</div></div>
-  ${upgradeChoices.length?`<div class="full"><div class="panel-title">Optional upgrades</div><div class="quote-option-list">${upgradeOptionsMarkup}</div></div>`:''}
-  ${businessManager()?`${input('discountAmount','Authorized discount (₹)',q.discountAmount||0,'number',false,'min="0" step="0.01"')}${input('discountReason','Discount reason',q.discountReason||'','text',false,'maxlength="500"')}`:''}
-  ${select('quotationTemplateId','Quotation template',quotationTemplateChoices,q.quotationTemplateId||quotationTemplate?.id||'',false)}
-  ${select('paymentTemplateId','Payment milestone template',paymentTemplateChoices,paymentTemplateId,false)}
-  ${input('customerState','Customer state (for subsidy eligibility)',q.customerState||'')}
-  ${textarea('customerScope','Customer-specific scope / responsibilities',q.customerScope??defaults.customerScope??'')}
-  ${textarea('notes','Inclusions and customer-specific adjustments',q.notes||'')}
+  <div class="quote-workflow-step" data-quote-step="1">
+   <div class="full quote-step-heading"><span>01</span><div><strong>Customer & package</strong><small>Choose the customer lead and a configured solar package.</small></div></div>
+   ${select('leadId','Select Lead',leadChoices,q.leadId||leadChoices[0]?.id||'')}
+   ${select('solarPackageId','Solar package and customer price',packageChoices,selectedSolarPackage?.id||'',true)}
+  </div>
+  <div class="quote-workflow-step hidden" data-quote-step="2">
+   <div class="full quote-step-heading"><span>02</span><div><strong>System & bill of materials</strong><small>Confirm the capacity, supply scope, BOM and optional upgrades.</small></div></div>
+   ${select('kitCategoryId','Solar kit category',categories.map(item=>({id:item.id,name:item.name})),primaryCategoryId,true)}
+   ${select('systemType','System type',systemTypeOptions,systemType,true)}
+   ${select('systemConfigurationId','System Capacity (kWp)',[{id:'',name:'Select a system capacity'},...systemOptions],selectedSystem?.id||'',true)}
+   ${select('structureConfigurationId','Supply scope / mounting structure',structureOptions,selectedStructure?.id||'',true)}
+   <div class="full${batteryConfiguration?'':' hidden'}" data-battery-configuration>${input('batteryConfiguration','Battery configuration (if applicable)',batteryConfiguration,'text',false,'readonly')}</div>
+   ${select('bomTemplateId','Bill of Materials template',[{id:'',name:bomOptions.length?'Select active BOM template':'No active BOM matches this selection'},...bomOptions],bomSelection,true)}
+   <div class="full"><div class="panel-title">Package preview</div><div class="info-note" data-configured-quote-preview>Select an active package to load its BOM, selling price, tax and subsidy estimate.</div></div>
+   ${upgradeChoices.length?`<div class="full"><div class="panel-title">Optional upgrades</div><div class="quote-option-list">${upgradeOptionsMarkup}</div></div>`:''}
+  </div>
+  <div class="quote-workflow-step hidden" data-quote-step="3">
+   <div class="full quote-step-heading"><span>03</span><div><strong>Commercial review & generate</strong><small>Review the customer price, terms, tax and payment milestones.</small></div></div>
+   ${select('status','Quotation status',[...QUOTESTATUS.filter(status=>status!=='Accepted').map(status=>({id:status,name:status})),{id:'Accepted',name:'Confirmed'}],q.status||'Draft',false)}
+   ${input('quotationPrice','Quotation price (₹)',savedPriceOverride?.amount??'','number',true,businessManager()?'min="0.01" step="0.01"':'readonly min="0.01" step="0.01"')}
+   ${businessManager()?input('priceOverrideReason','Authorized price override reason',savedPriceOverride?.reason||'','text',false,'maxlength="500"'):''}
+   <div class="full muted-small">The configured package price includes its saved BOM, tax and subsidy settings. Only a Business Owner may override the quotation amount, with a recorded reason.</div>
+   ${businessManager()?`${input('discountAmount','Authorized discount (₹)',q.discountAmount||0,'number',false,'min="0" step="0.01"')}${input('discountReason','Discount reason',q.discountReason||'','text',false,'maxlength="500"')}`:''}
+   ${select('quotationTemplateId','Quotation template',quotationTemplateChoices,q.quotationTemplateId||quotationTemplate?.id||'',false)}
+   ${select('paymentTemplateId','Payment milestone template',paymentTemplateChoices,paymentTemplateId,false)}
+   ${input('customerState','Customer state (for subsidy eligibility)',q.customerState||'')}
+   ${textarea('customerScope','Customer-specific scope / responsibilities',q.customerScope??defaults.customerScope??'')}
+   ${textarea('notes','Inclusions and customer-specific adjustments',q.notes||'')}
+  </div>
+  <div class="full quote-step-controls"><button class="btn subtle" type="button" data-quote-step-previous>← Back</button><span data-quote-step-label>Step 1 of 3</span><button class="btn primary" type="button" data-quote-step-next>Continue →</button></div>
   <div class="full hidden" aria-hidden="true">
    ${input('panelClassification','',panelClassification,'hidden')}
    ${input('phase','',phase,'hidden')}
@@ -1567,6 +1838,25 @@ function openQuote(existing,revision=false){
    }
   }else await syncLeadStatus(leadId);
  },existing&&!revision?{recordType:'quotation',recordId:existing.id}:null,'Generate Quotation →')
+ const form=root.querySelector('#modal-form'),stepPanels=[...root.querySelectorAll('[data-quote-step]')],previousButton=root.querySelector('[data-quote-step-previous]'),nextButton=root.querySelector('[data-quote-step-next]'),saveButton=root.querySelector('#save-modal'),stepLabel=root.querySelector('[data-quote-step-label]');
+ let activeStep=1;
+ form.noValidate=true;
+ stepPanels.forEach(panel=>panel.querySelectorAll('input,select,textarea').forEach(control=>{control.dataset.stepRequired=control.required?'true':'false'}));
+ const showStep=step=>{
+  activeStep=step;
+  stepPanels.forEach(panel=>{
+   const visible=Number(panel.dataset.quoteStep)===step;panel.classList.toggle('hidden',!visible);
+   panel.querySelectorAll('input,select,textarea').forEach(control=>{control.required=visible&&control.dataset.stepRequired==='true'})
+  });
+  previousButton.disabled=step===1;nextButton.classList.toggle('hidden',step===3);saveButton.classList.toggle('hidden',step!==3);stepLabel.textContent=`Step ${step} of 3`
+ };
+ nextButton.addEventListener('click',()=>{
+  const panel=stepPanels.find(item=>Number(item.dataset.quoteStep)===activeStep),invalid=panel.querySelector('input:invalid,select:invalid,textarea:invalid');
+  if(invalid){invalid.reportValidity();return}
+  showStep(Math.min(3,activeStep+1))
+ });
+ previousButton.addEventListener('click',()=>showStep(Math.max(1,activeStep-1)));
+ showStep(1)
 }
 function openInstallation(existing){
  const p=existing||{},choices=choiceLeads(true);if(!existing&&!choices.length){toast('Mark a lead Won first.',true);goPage('leads');return}
@@ -1787,6 +2077,7 @@ const globalSearchInput=$('#global-search-input'),globalSearchResults=$('#global
 $('#page-content').addEventListener('click',e=>{
  const tablePage=e.target.closest('[data-table-page]');if(tablePage){tablePages[tablePage.dataset.tablePage]=Number(tablePage.dataset.pageNumber);render();return}
  const configTab=e.target.closest('[data-config-tab]');if(configTab){quotationConfigTab=configTab.dataset.configTab;render();return}
+ if(e.target.closest('[data-start-quotation]')){openQuote();return}
  const newConfig=e.target.closest('[data-new-quotation-config]');if(newConfig){openQuotationConfigRecord(newConfig.dataset.newQuotationConfig);return}
  const editConfig=e.target.closest('[data-edit-quotation-config]');if(editConfig){const record=db[editConfig.dataset.editQuotationConfig]?.find(item=>item.id===editConfig.dataset.id);if(record)openQuotationConfigRecord(editConfig.dataset.editQuotationConfig,record);else toast('Configuration record not found.',true);return}
  const cloneConfig=e.target.closest('[data-clone-quotation-config]');if(cloneConfig){const record=db[cloneConfig.dataset.cloneQuotationConfig]?.find(item=>item.id===cloneConfig.dataset.id);if(record)openQuotationConfigRecord(cloneConfig.dataset.cloneQuotationConfig,record,true);else toast('BOM template not found.',true);return}

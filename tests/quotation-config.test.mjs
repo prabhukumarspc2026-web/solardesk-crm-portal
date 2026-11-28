@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildConfiguredBom,
+  calculateBomSellingPrice,
+  calculateQuotationPricing,
   calculateConfiguredSubsidy,
   calculateConfiguredTax,
   createDefaultQuotationConfigurations,
+  defaultMaterialPricingBasis,
   effectiveGstRate,
   resolveCustomerPrice,
+  resolveMaterialUnitPrice,
   resolveSolarPackagePrice,
   validateMilestones
 } from '../public/quotation-config.js';
@@ -14,7 +18,7 @@ import {
 test('seeds the default categories, material types, and structure choices without prices', () => {
   const defaults = createDefaultQuotationConfigurations('2026-11-16T00:00:00.000Z');
   assert.deepEqual(defaults.kitCategories.map(item => item.name), ['Budgetary', 'Standard', 'Premium']);
-  assert.equal(defaults.materialCategories.length, 17);
+  assert.equal(defaults.materialCategories.length, 18);
   assert.deepEqual(defaults.customerPriceBooks, []);
   assert.ok(defaults.gstProfiles.every(profile => profile.status === 'Draft'));
 });
@@ -172,4 +176,171 @@ test('builds a compatible BOM with fixed, formula, and design quantities', () =>
     systemType: 'Hybrid', panelQuantity: 16, actualSolarCapacityKw: 10.24
   }, materials, null, { 'panel-row': 18 })[0].quantity, 18);
   assert.throws(() => buildConfiguredBom({ status: 'Draft', items: [] }, {}, [], null), /No active Bill of Materials/i);
+});
+
+test('uses quantity price slabs across all BOM rows for the same material', () => {
+  const bom = buildConfiguredBom({
+    status: 'Active',
+    items: [
+      { id: 'wire-1', materialId: 'wire', quantityMode: 'Fixed', quantity: 2, mandatory: true, displayOrder: 1 },
+      { id: 'wire-2', materialId: 'wire', quantityMode: 'Fixed', quantity: 3, mandatory: true, displayOrder: 2 }
+    ]
+  }, { systemType: 'On-grid' }, [{
+    id: 'wire',
+    description: 'Solar cable',
+    status: 'Active',
+    customerUnitPrice: 100,
+    customerPriceSlabs: [
+      { minimumQuantity: 1, maximumQuantity: 4, unitPrice: 90 },
+      { minimumQuantity: 5, maximumQuantity: 10, unitPrice: 80 }
+    ]
+  }], null);
+
+  assert.deepEqual(bom.map(item => item.customerUnitPrice), [80, 80]);
+  assert.equal(calculateBomSellingPrice(bom), 400);
+  assert.equal(resolveMaterialUnitPrice({ customerUnitPrice: 100 }, 5), 100);
+});
+
+test('prices inverter materials by exact kWh capacity without quantity min/max tiers', () => {
+  const inverter = {
+    description: 'Inverter',
+    pricingBasis: 'inverter-capacity-kwh',
+    capacityKwh: 5,
+    customerUnitPrice: 3000,
+    customerPriceSlabs: [
+      { minimumQuantity: 1, maximumQuantity: 2, unitPrice: 2500 },
+      { minimumQuantity: 3, maximumQuantity: 10, unitPrice: 2000 }
+    ]
+  };
+
+  assert.equal(resolveMaterialUnitPrice(inverter, 1), 15000);
+  assert.equal(resolveMaterialUnitPrice(inverter, 10), 15000);
+  assert.equal(resolveMaterialUnitPrice({ ...inverter, capacityKwh: 10 }, 1), 30000);
+});
+
+test('prices materials by their selected capacity, height, length, or node basis', () => {
+  assert.equal(defaultMaterialPricingBasis('Solar PV Module'), 'solar-capacity-kwp');
+  assert.equal(defaultMaterialPricingBasis('Hybrid Inverter'), 'inverter-capacity-kwh');
+  assert.equal(defaultMaterialPricingBasis('Module Mounting Structure'), 'mounting-height-pair');
+  assert.equal(defaultMaterialPricingBasis('DC Cable'), 'cable-length-m');
+  assert.equal(defaultMaterialPricingBasis('Earthing Kit'), 'earthing-node');
+
+  const materials = [
+    { id: 'panel', description: 'Panel', materialCategory: 'Solar PV Module', pricingBasis: 'solar-capacity-kwp', capacityKwp: 0.64, customerUnitPrice: 20000, status: 'Active' },
+    { id: 'inverter', description: 'Inverter', materialCategory: 'Hybrid Inverter', pricingBasis: 'inverter-capacity-kwh', capacityKwh: 5, customerUnitPrice: 3000, status: 'Active' },
+    { id: 'structure', description: 'Mounting structure', materialCategory: 'Module Mounting Structure', pricingBasis: 'mounting-height-pair', northHeight: 8.5, southHeight: 7, heightUnit: 'ft', customerUnitPrice: 2500, status: 'Active' },
+    { id: 'cable', description: 'DC cable', materialCategory: 'DC Cable', pricingBasis: 'cable-length-m', uom: 'm', customerUnitPrice: 12, status: 'Active' },
+    { id: 'earth', description: 'Earthing node', materialCategory: 'Earthing Kit', pricingBasis: 'earthing-node', uom: 'Nos.', customerUnitPrice: 450, status: 'Active' }
+  ];
+  const template = {
+    status: 'Active',
+    items: [
+      { id: 'panels', materialId: 'panel', quantityMode: 'Fixed', quantity: 16, mandatory: true },
+      { id: 'inverter', materialId: 'inverter', quantityMode: 'Fixed', quantity: 2, mandatory: true },
+      { id: 'structure', materialId: 'structure', quantityMode: 'Fixed', quantity: 1, mandatory: true },
+      { id: 'cable', materialId: 'cable', quantityMode: 'Fixed', quantity: 40, mandatory: true, uom: 'm' },
+      { id: 'earth', materialId: 'earth', quantityMode: 'Fixed', quantity: 3, mandatory: true }
+    ]
+  };
+  const bom = buildConfiguredBom(template, { systemType: 'Hybrid' }, materials, {
+    northHeight: 8.5, southHeight: 7, heightUnit: 'ft'
+  });
+
+  assert.deepEqual(bom.map(item => item.customerUnitPrice), [12800, 15000, 2500, 12, 450]);
+  assert.equal(calculateBomSellingPrice(bom), 239130);
+  assert.throws(() => buildConfiguredBom(template, { systemType: 'Hybrid' }, materials, {
+    northHeight: 4, southHeight: 2.5, heightUnit: 'ft'
+  }), /does not match the selected north and south heights/i);
+  assert.throws(() => resolveMaterialUnitPrice({
+    description: 'Unspecified panel', pricingBasis: 'solar-capacity-kwp', customerUnitPrice: 100
+  }, 1), /positive kWp capacity/i);
+});
+
+test('requires a fully priced numeric BOM for automatic package pricing', () => {
+  assert.throws(() => calculateBomSellingPrice([
+    { description: 'Mounting structure', quantity: 'As per Design', customerUnitPrice: 100 }
+  ]), /requires a numeric quantity/i);
+  assert.throws(() => calculateBomSellingPrice([
+    { description: 'Solar panel', quantity: 2, customerUnitPrice: 0 }
+  ]), /positive selling price/i);
+  assert.throws(() => calculateBomSellingPrice([
+    { description: 'Solar panel', quantity: 2, customerUnitPrice: 100 },
+    { description: 'DC cable', quantity: 50, customerUnitPrice: 0 }
+  ]), /positive selling price/i);
+});
+
+test('calculates quotation cost, markup, target margin, tax and milestones from decimal-safe values', () => {
+  const lines = [
+    { description: 'Panels', quantity: 16, unitCost: 11500 },
+    { description: 'Inverter', quantity: 1, unitCost: 125000 },
+    { description: 'Battery', quantity: 2, unitCost: 85000 },
+    { description: 'AC cable', quantity: 40, unitCost: 150 },
+    { description: 'DC cable', quantity: 50, unitCost: 45 },
+    { description: 'Earth cable', quantity: 80, unitCost: 35 },
+    { description: 'Earth bits', quantity: 3, unitCost: 1200 },
+    { description: 'Lightning arrester', quantity: 1, unitCost: 1500 },
+    { description: 'Accessories', quantity: 1, unitCost: 2500 },
+    { description: 'Structure', quantity: 1, unitCost: 50000 },
+    { description: 'Installation', quantity: 1, unitCost: 15000 }
+  ];
+  const markup = calculateQuotationPricing({
+    lines, pricingMethod: 'cost-plus-markup', markupPercent: 20, taxRate: 8.9,
+    paymentMilestones: [{ name: 'Order', percent: 10 }, { name: 'Dispatch', percent: 80 }, { name: 'Handover', percent: 10 }]
+  });
+  assert.equal(markup.totalCost, 562650);
+  assert.equal(markup.grossSellingPrice, 675180);
+  assert.equal(markup.grossProfit, 112530);
+  assert.equal(markup.tax, 60091.02);
+  assert.equal(markup.payable, 735271.02);
+  assert.equal(Math.round(markup.paymentPlan.reduce((sum, item) => sum + item.amount, 0) * 100), Math.round(markup.payable * 100));
+
+  const margin = calculateQuotationPricing({
+    lines, pricingMethod: 'target-gross-margin', marginPercent: 20
+  });
+  assert.equal(margin.grossSellingPrice, 703312.5);
+  assert.equal(margin.grossProfit, 140662.5);
+});
+
+test('rejects invalid pricing and requires explicit below-cost authorization', () => {
+  assert.throws(() => calculateQuotationPricing({
+    lines: [{ quantity: 1, unitCost: 100, unitSellingPrice: 0 }],
+    pricingMethod: 'material-selling-prices'
+  }), /mark the item as included/i);
+  assert.throws(() => calculateQuotationPricing({
+    lines: [{ quantity: 1, unitCost: 100 }],
+    pricingMethod: 'target-gross-margin', marginPercent: 100
+  }), /less than 100%/i);
+  assert.throws(() => calculateQuotationPricing({
+    lines: [{ quantity: 1, unitCost: 100 }],
+    pricingMethod: 'fixed-package-price', fixedPrice: 50
+  }), /authorized exception/i);
+  assert.throws(() => calculateQuotationPricing({
+    lines: [{ quantity: 1, unitCost: 100 }],
+    pricingMethod: 'fixed-package-price', fixedPrice: 50, allowBelowCost: true, discount: -1
+  }), /cannot be negative/i);
+});
+
+test('calculates material, fixed and capacity-rate selling methods with options', () => {
+  const common = {
+    lines: [{ description: 'Equipment', quantity: 2, unitCost: 40, unitSellingPrice: 75 }]
+  };
+  assert.equal(calculateQuotationPricing({
+    ...common, pricingMethod: 'material-selling-prices',
+    additionalCosts: [{ description: 'Delivery', cost: 10, sellingPrice: 15 }]
+  }).grossSellingPrice, 165);
+  assert.equal(calculateQuotationPricing({
+    ...common, pricingMethod: 'fixed-package-price', fixedPrice: 150,
+    additionalCosts: [{ description: 'Optional work', sellingPrice: 25 }]
+  }).grossSellingPrice, 175);
+  assert.equal(calculateQuotationPricing({
+    ...common, pricingMethod: 'per-kw', capacityKw: 10, ratePerKw: 20,
+    additionalCosts: [{ description: 'Optional work', sellingPrice: 25 }]
+  }).grossSellingPrice, 225);
+  assert.equal(calculateQuotationPricing({
+    lines: [
+      { description: 'Priced parent', quantity: 1, unitCost: 10, unitSellingPrice: 30 },
+      { description: 'Included item', quantity: 1, unitCost: 20, included: true }
+    ],
+    pricingMethod: 'material-selling-prices'
+  }).grossSellingPrice, 30);
 });

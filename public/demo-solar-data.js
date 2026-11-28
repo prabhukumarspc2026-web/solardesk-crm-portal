@@ -1,4 +1,4 @@
-import { createDefaultQuotationConfigurations } from './quotation-config.js';
+import { createDefaultQuotationConfigurations, defaultMaterialPricingBasis } from './quotation-config.js';
 import { referenceSolarKitMaterials } from './solar-kits.js';
 
 const SOLAR_CASES = [
@@ -282,8 +282,6 @@ const PRICE_SCOPES = [
   { id: 'STRUCTURE-HIGH-RAISED', name: 'High Raised Structure with I&C', supplyScope: 'Solar Kit + BOS' }
 ];
 
-const DEMO_PRICE_INCREASE = 60000;
-const demoPrice = price => price + DEMO_PRICE_INCREASE;
 function kitName(item) {
   const type = item.systemType === 'Off-grid' ? 'Off-grid test (hybrid source)' : 'On-grid';
   return `${type} ${item.panelClassification} ${item.panelWattageWp} Wp · ${item.actualSolarCapacityKw} kWp (nominal ${item.nominalCapacityKw} kW)`;
@@ -364,135 +362,230 @@ function systemConfiguration(item, createdAt) {
 }
 
 const MATERIALS = [
-  ['DEMO-MAT-PV-550', 'Solar PV Module', 'Vikram Solar 550 Wp DCR solar PV module', 550, 'DCR', 'Vikram Solar'],
-  ['DEMO-MAT-PV-630', 'Solar PV Module', 'Waaree Solar 630 Wp DCR solar PV module', 630, 'DCR', 'Waaree Solar'],
-  ['DEMO-MAT-PV-500', 'Solar PV Module', 'Adani Solar 500 Wp DCR solar PV module', 500, 'DCR', 'Adani Solar'],
-  ['DEMO-MAT-PV-600', 'Solar PV Module', '600 Wp DCR solar PV module', 600, 'DCR', 'Sample Solar'],
-  ['DEMO-MAT-PV-640', 'Solar PV Module', '640 Wp NDCR solar PV module', 640, 'NDCR', 'Sample Solar'],
-  ['DEMO-MAT-ONGRID-POWERONE', 'On-grid Inverter', 'PowerOne on-grid solar inverter', '', '', 'PowerOne'],
-  ['DEMO-MAT-ONGRID-DEYE', 'On-grid Inverter', 'Deye on-grid solar inverter', '', '', 'Deye'],
-  ['DEMO-MAT-HYBRID-DEYE', 'Hybrid Inverter', 'Deye hybrid solar inverter', '', '', 'Deye'],
-  ['DEMO-MAT-BATTERY-51V', 'Lithium Battery', '51 V 100 Ah battery', '', '', 'Generic'],
-  ['DEMO-MAT-DCDB', 'DC Distribution Box', 'DC distribution box (DCDB)', '', '', 'Generic'],
-  ['DEMO-MAT-ACDB', 'AC Distribution Box', 'AC distribution box (ACDB)', '', '', 'Generic'],
-  ['DEMO-MAT-DC-CABLE', 'DC Cable', 'DC cable', '', '', 'Generic'],
-  ['DEMO-MAT-AC-CABLE', 'AC Cable', 'AC cable', '', '', 'Generic'],
-  ['DEMO-MAT-EARTHING', 'Earthing Kit', 'Earthing and other accessories', '', '', 'Generic']
+  {
+    id: 'DEMO-MAT-PV-640', materialCategory: 'Solar PV Module', description: 'Solar PV Module',
+    make: 'EVVO Approval Brand', capacity: '640+Wp', capacityKwp: 0.64, uom: 'Nos.', systemCompatibility: 'Both',
+    panelClassification: 'NDCR', customerUnitPrice: 18000
+  },
+  {
+    id: 'DEMO-MAT-PV-600', materialCategory: 'Solar PV Module', description: 'Solar PV Module',
+    make: '', capacity: '600Wp', capacityKwp: 0.6, uom: 'Nos.', systemCompatibility: 'Both',
+    panelClassification: 'DCR', customerUnitPrice: 17500
+  },
+  {
+    id: 'DEMO-MAT-MONITORING', materialCategory: 'Monitoring Device', description: 'Monitoring device',
+    make: '', capacity: 'Included', uom: '', systemCompatibility: 'Both', customerUnitPrice: 6500
+  },
+  {
+    id: 'DEMO-MAT-BATTERY-51V', materialCategory: 'Lithium Battery', description: 'Lithium Battery',
+    make: 'EVVO Max', capacity: '51V/100ah', uom: 'Nos.', systemCompatibility: 'Hybrid', customerUnitPrice: 85000
+  },
+  {
+    id: 'DEMO-MAT-BATTERY-COMBINER', materialCategory: 'Battery Combiner Box', description: 'Battery Combiner Box',
+    make: 'SWIFT Europa', capacity: 'As per design', uom: '', systemCompatibility: 'Hybrid', customerUnitPrice: 12000
+  },
+  {
+    id: 'DEMO-MAT-DCDB', materialCategory: 'DC Combiner Box', description: 'Dc Combiner Box',
+    make: 'SWIFT Europa', capacity: 'As per design', uom: '', systemCompatibility: 'Both', customerUnitPrice: 8500
+  },
+  {
+    id: 'DEMO-MAT-ACDB', materialCategory: 'AC Distribution Box', description: 'AC distribution box (ACDB)',
+    make: '', capacity: 'As per design', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 7500
+  },
+  {
+    id: 'DEMO-MAT-DC-CABLE', materialCategory: 'DC Cable', description: 'DC cables',
+    make: 'Polycab/Siechem', capacity: 'As per design', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 110
+  },
+  {
+    id: 'DEMO-MAT-AC-CABLE', materialCategory: 'AC Cable', description: 'AC cables',
+    make: 'Polycab/Siechem', capacity: 'As per design', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 145
+  },
+  {
+    id: 'DEMO-MAT-EARTHING-KIT', materialCategory: 'Earthing Kit', description: 'Earthing Kits',
+    make: 'Gravin', capacity: 'As per design', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 4500
+  },
+  {
+    id: 'DEMO-MAT-EARTH-CABLE', materialCategory: 'Earthing Cable', description: 'Earth cable',
+    make: '', capacity: '80 m', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 75
+  },
+  {
+    id: 'DEMO-MAT-LIGHTNING-ARRESTER', materialCategory: 'Lightning Arrester', description: 'Lightning arrester',
+    make: '', capacity: '1 m without mast', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 6800
+  },
+  {
+    id: 'DEMO-MAT-ACCESSORIES', materialCategory: 'Other Accessories', description: 'Other accessories (bolt, nut, connectors, etc.)',
+    make: '', capacity: 'As per design', uom: 'Lot', systemCompatibility: 'Both', customerUnitPrice: 5000
+  }
 ];
 
-function categoryProductMap(categoryId) {
-  if (categoryId === 'KIT-BUDGET') {
-    return {
-      panelMaterialId: 'DEMO-MAT-PV-550',
-      panelDescription: 'Vikram Solar 550 Wp DCR solar PV module',
-      onGridInverterMaterialId: 'DEMO-MAT-ONGRID-POWERONE',
-      hybridInverterMaterialId: 'DEMO-MAT-HYBRID-DEYE',
-      onGridInverterDescription: 'PowerOne on-grid solar inverter',
-      hybridInverterDescription: 'Deye hybrid solar inverter',
-      make: 'Vikram Solar / PowerOne'
-    };
-  }
-  if (categoryId === 'KIT-STANDARD') {
-    return {
-      panelMaterialId: 'DEMO-MAT-PV-630',
-      panelDescription: 'Waaree Solar 630 Wp DCR solar PV module',
-      onGridInverterMaterialId: 'DEMO-MAT-ONGRID-DEYE',
-      hybridInverterMaterialId: 'DEMO-MAT-HYBRID-DEYE',
-      onGridInverterDescription: 'Deye on-grid solar inverter',
-      hybridInverterDescription: 'Deye hybrid solar inverter',
-      make: 'Waaree Solar / Deye'
-    };
-  }
+function inverterMaterial(item, createdAt) {
+  const isHybrid = item.systemType === 'Off-grid' || item.sourceSystemType === 'Hybrid';
+  const systemType = isHybrid ? 'HYBRID' : 'ONGRID';
+  const phaseCode = item.phase === 'Single Phase' ? '1PH' : '3PH';
   return {
-    panelMaterialId: 'DEMO-MAT-PV-500',
-    panelDescription: 'Adani Solar 500 Wp DCR solar PV module',
-    onGridInverterMaterialId: 'DEMO-MAT-ONGRID-DEYE',
-    hybridInverterMaterialId: 'DEMO-MAT-HYBRID-DEYE',
-    onGridInverterDescription: 'Deye on-grid solar inverter',
-    hybridInverterDescription: 'Deye hybrid solar inverter',
-    make: 'Adani Solar / Deye'
+    id: `DEMO-MAT-INV-${systemType}-${item.inverterCapacityKw}-${phaseCode}`,
+    materialCode: `DEMO-MAT-INV-${systemType}-${item.inverterCapacityKw}-${phaseCode}`,
+    materialCategory: isHybrid ? 'Hybrid Inverter' : 'On-grid Inverter',
+    productCategory: 'Standard',
+    pricingBasis: defaultMaterialPricingBasis(isHybrid ? 'Hybrid Inverter' : 'On-grid Inverter'),
+    description: isHybrid ? 'Solar Hybrid Inverter' : 'Solar On-Grid Tie Inverter',
+    make: !isHybrid && item.inverterCapacityKw === 10 && item.phase === 'Three Phase' ? 'EVVO' : '',
+    model: '',
+    capacity: `${item.inverterCapacityKw}kW ${item.phase === 'Three Phase' ? '3phase' : 'single phase'} inverter`,
+    capacityKwh: Number(item.inverterCapacityKw),
+    specification: '',
+    uom: 'Nos.',
+    panelClassification: '',
+    systemCompatibility: isHybrid ? 'Hybrid' : 'On-grid',
+    productWarranty: '',
+    performanceWarranty: '',
+    customerUnitPrice: (isHybrid
+      ? ({ 3: 8000, 5: 7500, 10: 7000, 15: 6800 }[Number(item.inverterCapacityKw)] || 7000)
+      : ({ 3: 5500, 5: 5200, 8: 4700, 10: 4500 }[Number(item.inverterCapacityKw)] || 5000)),
+    pricingNote: 'Illustrative demo test selling rate; not a supplier quote.',
+    displayInQuotation: true,
+    status: 'Active',
+    shared: true,
+    createdAt
   };
 }
 
-function bomItems(item, categoryId = 'KIT-BUDGET') {
-  const product = categoryProductMap(categoryId);
+function bomItems(item, scope = PRICE_SCOPES[0]) {
   const isHybridSystem = item.systemType === 'Off-grid' || item.sourceSystemType === 'Hybrid';
-  const inverterMaterialId = isHybridSystem ? product.hybridInverterMaterialId : product.onGridInverterMaterialId;
-  const inverterDescription = isHybridSystem ? product.hybridInverterDescription : product.onGridInverterDescription;
+  const inverterSystem = isHybridSystem ? 'HYBRID' : 'ONGRID';
+  const inverterPhase = item.phase === 'Single Phase' ? '1PH' : '3PH';
+  const inverterMaterialId = `DEMO-MAT-INV-${inverterSystem}-${item.inverterCapacityKw}-${inverterPhase}`;
+  const includesBos = scope.id !== 'SCOPE-KIT';
+  const hasDcdb = !isHybridSystem || item.phase === 'Single Phase';
   const items = [
     {
       id: `${item.id}-PV`,
-      materialId: product.panelMaterialId,
-      description: product.panelDescription,
+      materialId: `DEMO-MAT-PV-${item.panelWattageWp}`,
+      description: 'Solar PV Module',
       quantityMode: 'Formula',
       formula: 'Panel Quantity',
+      make: item.panelWattageWp === 640 ? 'EVVO Approval Brand' : '',
+      capacity: `${item.panelWattageWp}+Wp`,
       mandatory: true,
       displayOrder: 1
     },
     {
       id: `${item.id}-INV`,
       materialId: inverterMaterialId,
-      description: inverterDescription,
+      description: isHybridSystem ? 'Solar Hybrid Inverter' : 'Solar On-Grid Tie Inverter',
       quantityMode: 'Formula',
       formula: 'Inverter Quantity',
+      make: !isHybridSystem && item.inverterCapacityKw === 10 && item.phase === 'Three Phase' ? 'EVVO' : '',
+      capacity: `${item.inverterCapacityKw}kW ${item.phase === 'Three Phase' ? '3phase' : 'single phase'} inverter`,
       mandatory: true,
       displayOrder: 2
     }
   ];
+  items.push({
+    id: `${item.id}-MONITORING`,
+    materialId: 'DEMO-MAT-MONITORING',
+    description: 'Monitoring device',
+    quantityMode: 'Design',
+    mandatory: false,
+    displayOrder: 3
+  });
   if (item.batteryQuantity) {
     items.push({
       id: `${item.id}-BATTERY`,
       materialId: 'DEMO-MAT-BATTERY-51V',
-      description: `${item.batteryVoltage} V ${item.batteryCapacityAh} Ah battery`,
+      description: 'Lithium Battery',
       quantityMode: 'Formula',
       formula: 'Battery Quantity',
+      make: 'EVVO Max',
+      capacity: `${item.batteryVoltage}V/${item.batteryCapacityAh}ah`,
       mandatory: true,
-      displayOrder: 3
-    });
-  }
-  items.push(
-    {
-      id: `${item.id}-ACDB`,
-      materialId: 'DEMO-MAT-ACDB',
-      description: 'AC distribution box (ACDB)',
-      quantityMode: 'Design',
-      mandatory: false,
       displayOrder: 4
-    },
-    {
-      id: `${item.id}-DC-CABLE`,
-      materialId: 'DEMO-MAT-DC-CABLE',
-      description: 'DC cable',
+    });
+    items.push({
+      id: `${item.id}-BATTERY-COMBINER`,
+      materialId: 'DEMO-MAT-BATTERY-COMBINER',
+      description: 'Battery Combiner Box',
       quantityMode: 'Design',
       mandatory: false,
       displayOrder: 5
-    },
-    {
-      id: `${item.id}-AC-CABLE`,
-      materialId: 'DEMO-MAT-AC-CABLE',
-      description: 'AC cable',
-      quantityMode: 'Design',
-      mandatory: false,
-      displayOrder: 6
-    },
-    {
-      id: `${item.id}-EARTHING`,
-      materialId: 'DEMO-MAT-EARTHING',
-      description: 'Earthing and other accessories',
-      quantityMode: 'Design',
-      mandatory: false,
-      displayOrder: 7
-    }
-  );
-  if (item.actualSolarCapacityKw === 3.2) {
-    items.splice(item.batteryQuantity ? 3 : 2, 0, {
+    });
+  }
+  items.push({
+    id: `${item.id}-ACDB`,
+    materialId: 'DEMO-MAT-ACDB',
+    description: 'AC distribution box (ACDB)',
+    quantityMode: 'Fixed',
+    quantity: 1,
+    mandatory: true,
+    displayOrder: 3
+  });
+  if (hasDcdb) {
+    items.push({
       id: `${item.id}-DCDB`,
       materialId: 'DEMO-MAT-DCDB',
-      description: 'DC distribution box (DCDB)',
+      description: 'Dc Combiner Box',
       quantityMode: 'Design',
       mandatory: false,
-      displayOrder: 3
+      displayOrder: 5
     });
+  }
+  if (includesBos) {
+    items.push(
+      {
+        id: `${item.id}-DC-CABLE`,
+        materialId: 'DEMO-MAT-DC-CABLE',
+        description: 'DC cables',
+        quantityMode: 'Fixed',
+        quantity: 50,
+        mandatory: true,
+        displayOrder: 6
+      },
+      {
+        id: `${item.id}-AC-CABLE`,
+        materialId: 'DEMO-MAT-AC-CABLE',
+        description: 'AC cables',
+        quantityMode: 'Fixed',
+        quantity: item.phase === 'Single Phase' ? 70 : 40,
+        mandatory: true,
+        displayOrder: 7
+      },
+      {
+        id: `${item.id}-EARTH-CABLE`,
+        materialId: 'DEMO-MAT-EARTH-CABLE',
+        description: 'Earth cable',
+        quantityMode: 'Fixed',
+        quantity: 80,
+        mandatory: true,
+        displayOrder: 8
+      },
+      {
+        id: `${item.id}-EARTHING`,
+        materialId: 'DEMO-MAT-EARTHING-KIT',
+        description: 'Earthing Kits / Earth bit',
+        quantityMode: 'Fixed',
+        quantity: 3,
+        mandatory: true,
+        displayOrder: 9
+      },
+      {
+        id: `${item.id}-LIGHTNING-ARRESTER`,
+        materialId: 'DEMO-MAT-LIGHTNING-ARRESTER',
+        description: 'Lightning arrester, 1 m without mast',
+        quantityMode: 'Fixed',
+        quantity: 1,
+        mandatory: true,
+        displayOrder: 10
+      },
+      {
+        id: `${item.id}-ACCESSORIES`,
+        materialId: 'DEMO-MAT-ACCESSORIES',
+        description: 'Other accessories (bolt, nut, connectors, etc.)',
+        quantityMode: 'Fixed',
+        quantity: 1,
+        mandatory: true,
+        displayOrder: 11
+      }
+    );
   }
   return items;
 }
@@ -512,7 +605,7 @@ function createBom(item, scope, category, createdAt) {
     structureConfigurationId: scope.id,
     supplyScope: scope.supplyScope,
     batteryConfiguration: batteryConfiguration(item),
-    items: bomItems(item, category.id),
+    items: bomItems(item, scope),
     status: 'Active',
     shared: true,
     createdAt,
@@ -528,11 +621,11 @@ function createSolarPackage(item, scope, category, price, createdAt) {
   const systemLabel = item.systemType === 'Off-grid' ? 'Off-grid demo (Hybrid source)' : item.systemType;
   const categorySuffix = category.id === 'KIT-STANDARD' ? '' : `-${category.id}`;
   const scopeSuffix = scope.id === 'SCOPE-KIT' ? '' : `-${scope.id}`;
-  const sellingPrice = demoPrice(price);
+  const sellingPrice = price;
   return {
     id: `DEMO-PACKAGE-${item.id}${categorySuffix}${scopeSuffix}`,
     name: `${category.name}${categorySuffix ? ' test copy' : ''} · ${systemLabel} ${item.panelClassification} ${item.nominalCapacityKw} kW · ${scope.name}`,
-    description: `Demo ${item.actualSolarCapacityKw} kWp package; verify source pricing, GST and system compatibility before quoting.`,
+    description: `Demo ${item.actualSolarCapacityKw} kWp package at the source-list price before GST; verify system compatibility before quoting.`,
     kitCategoryId: category.id,
     systemConfigurationId: `DEMO-SYSTEM-${item.id}`,
     systemType: item.systemType,
@@ -546,7 +639,7 @@ function createSolarPackage(item, scope, category, price, createdAt) {
     supplyScope: scope.supplyScope,
     bomTemplateId: `DEMO-BOM-${item.id}${categorySuffix}${scopeSuffix}`,
     customerSellingPrice: sellingPrice,
-    gstProfileId: 'DEMO-GST-PRICE-LIST',
+    gstProfileId: scope.id === 'SCOPE-KIT' ? 'DEMO-GST-SOLAR-KIT' : 'DEMO-GST-COMPLETE-PROJECT',
     gstInclusion: 'Exclusive',
     effectiveFrom: '',
     effectiveTo: '',
@@ -556,7 +649,7 @@ function createSolarPackage(item, scope, category, price, createdAt) {
     sourceReference: item.source,
     sourceRow: item.row,
     sourceScope: scope.name,
-    priceBasis: 'Demo customer price is ₹60,000 above the source-list amount; test GST is exclusive and must be verified',
+    priceBasis: 'Source-list package price before GST; the source does not provide component-level unit prices.',
     demoNote: categorySuffix
       ? 'Test copy of the source-list package. The PDFs do not provide tier-specific rates; configure distinct category prices before customer quoting.'
       : ''
@@ -565,34 +658,36 @@ function createSolarPackage(item, scope, category, price, createdAt) {
 
 export function createDemoSolarData(createdAt = new Date().toISOString()) {
   const configurations = createDefaultQuotationConfigurations(createdAt);
-  configurations.materialMaster = MATERIALS.map(([id, materialCategory, description, wattage, classification, make]) => ({
-    id,
-    materialCode: id,
-    materialCategory,
-    productCategory: ['Solar PV Module', 'On-grid Inverter', 'Hybrid Inverter'].includes(materialCategory)
-      ? (id.includes('550') || id.includes('POWERONE') ? 'Budget'
-        : id.includes('630') || id.includes('600') || id.includes('640') || id.includes('DEYE') ? 'Standard'
-        : id.includes('500') ? 'Premium'
-        : 'Standard')
-      : 'Standard',
-    description,
-    make: make || '',
+  configurations.demoMaterialMasterVersion = 4;
+  const createMaterialRecord = material => ({
+    id: material.id,
+    materialCode: material.id,
+    materialCategory: material.materialCategory,
+    productCategory: 'Standard',
+    pricingBasis: material.pricingBasis || defaultMaterialPricingBasis(material.materialCategory),
+    description: material.description,
+    make: material.make || '',
     model: '',
-    capacity: wattage ? `${wattage} Wp` : '',
+    capacity: material.capacity || '',
+    capacityKwp: material.capacityKwp ?? '',
+    capacityKwh: material.capacityKwh ?? '',
     specification: '',
-    uom: materialCategory === 'Solar PV Module' ? 'Nos.' : 'As per design',
-    panelClassification: classification || '',
-    systemCompatibility: materialCategory === 'On-grid Inverter' ? 'On-grid'
-      : materialCategory === 'Hybrid Inverter' || materialCategory === 'Lithium Battery' ? 'Hybrid'
-        : 'Both',
+    uom: material.uom ?? 'Nos.',
+    panelClassification: material.panelClassification || '',
+    systemCompatibility: material.systemCompatibility || 'Both',
     productWarranty: '',
     performanceWarranty: '',
-    customerUnitPrice: 0,
+    customerUnitPrice: material.customerUnitPrice ?? 0,
+    pricingNote: material.pricingNote || 'Illustrative demo test selling rate; not a supplier quote.',
     displayInQuotation: true,
     status: 'Active',
     shared: true,
     createdAt
-  }));
+  });
+  configurations.materialMaster = MATERIALS.map(createMaterialRecord).concat([...new Map(SOLAR_CASES.map(item => {
+    const material = inverterMaterial(item, createdAt);
+    return [material.id, material];
+  })).values()].map(createMaterialRecord));
   configurations.systemConfigurations = SOLAR_CASES.map(item => systemConfiguration(item, createdAt));
   const categories = configurations.kitCategories.filter(item => item.status === 'Active');
   configurations.bomTemplates = SOLAR_CASES.flatMap(item =>
@@ -605,17 +700,36 @@ export function createDemoSolarData(createdAt = new Date().toISOString()) {
     ...template,
     status: 'Active'
   }));
-  configurations.gstProfiles.push({
-    id: 'DEMO-GST-PRICE-LIST',
-    name: 'Demo test rate · 8.9% (verify before quoting)',
-    allocations: [{ name: 'Demo solar package', allocationPercent: 100, gstRate: 8.9 }],
-    effectiveFrom: '',
-    effectiveTo: '',
-    status: 'Active',
-    shared: true,
-    createdAt,
-    demoNote: 'Test-only rate; verify statutory GST treatment before using a customer quotation.'
-  });
+  configurations.gstProfiles.push(
+    {
+      id: 'DEMO-GST-SOLAR-KIT',
+      name: 'Source list · Solar kit (96% at 5%, 4% at 18%)',
+      allocations: [
+        { name: 'Solar kit material', allocationPercent: 96, gstRate: 5 },
+        { name: 'BOS', allocationPercent: 4, gstRate: 18 }
+      ],
+      effectiveFrom: '',
+      effectiveTo: '',
+      status: 'Active',
+      shared: true,
+      createdAt,
+      demoNote: 'GST is extra in the supplied price lists; verify applicable statutory treatment.'
+    },
+    {
+      id: 'DEMO-GST-COMPLETE-PROJECT',
+      name: 'Source list · Kit + BOS / project (70% at 5%, 30% at 18%)',
+      allocations: [
+        { name: 'Solar project material', allocationPercent: 70, gstRate: 5 },
+        { name: 'BOS', allocationPercent: 30, gstRate: 18 }
+      ],
+      effectiveFrom: '',
+      effectiveTo: '',
+      status: 'Active',
+      shared: true,
+      createdAt,
+      demoNote: 'GST is extra in the supplied price lists; verify applicable statutory treatment.'
+    }
+  );
   return {
     solarKits: SOLAR_CASES.map(item => createKit(item, createdAt)),
     configurations
