@@ -93,8 +93,9 @@
 .plan-price>span{color:#78899a;font-size:10px}
 .annual-price{display:flex;flex-direction:column;gap:3px;min-height:34px;margin:3px 0 15px;color:#304d67;font-size:11px;font-weight:800}
 .annual-price span{color:#8794a2;font-size:9px;font-weight:500}
-.pricing-limit{padding:10px 0;border-top:1px solid #edf0f3;border-bottom:1px solid #edf0f3;color:#526b81;font-size:11px}
+.pricing-limit{min-height:72px;box-sizing:border-box;padding:10px 0;border-top:1px solid #edf0f3;border-bottom:1px solid #edf0f3;color:#526b81;font-size:11px;line-height:1.45}
 .pricing-limit strong{color:#173856}
+.pricing-extra-user{display:block;margin-top:3px}
 .pricing-card ul,.pricing-details ul{display:grid;gap:10px;margin:17px 0 20px;padding:0;list-style:none}
 .pricing-card li,.pricing-details li{position:relative;padding-left:17px;color:#52697d;font-size:10px;line-height:1.5}
 .pricing-card li:before,.pricing-details li:before{position:absolute;left:0;color:#168b83;font-weight:800;content:"✓"}
