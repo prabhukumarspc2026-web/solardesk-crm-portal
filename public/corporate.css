@@ -1006,3 +1006,34 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+.modal-layer {
+  justify-content: center;
+  align-items: stretch;
+  padding: 0;
+}
+
+.modal {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.modal-body {
+  min-height: 0;
+  padding: clamp(20px, 3vw, 40px);
+}
+
+.modal-body > .form-grid {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.form-grid > .full {
+  grid-column: 1 / -1;
+}
