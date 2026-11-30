@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildConfiguredBom,
+  buildInventoryBom,
   calculateBomSellingPrice,
   calculateQuotationPricing,
   calculateConfiguredSubsidy,
@@ -10,17 +11,54 @@ import {
   defaultMaterialPricingBasis,
   effectiveGstRate,
   resolveCustomerPrice,
+  resolveMaterialQuotationUnitPrice,
   resolveMaterialUnitPrice,
   resolveSolarPackagePrice,
+  validateBomQuantity,
   validateMilestones
 } from '../public/quotation-config.js';
 
 test('seeds the default categories, material types, and structure choices without prices', () => {
   const defaults = createDefaultQuotationConfigurations('2026-11-16T00:00:00.000Z');
   assert.deepEqual(defaults.kitCategories.map(item => item.name), ['Budgetary', 'Standard', 'Premium']);
+  assert.deepEqual(defaults.structureConfigurations.map(item => item.name), [
+    'Solar Kit Only',
+    'Solar Kit + BOS',
+    'Mini Rail Structure',
+    'Standard Structure',
+    'High Raised Structure',
+    'Custom Structure'
+  ]);
   assert.equal(defaults.materialCategories.length, 18);
   assert.deepEqual(defaults.customerPriceBooks, []);
   assert.ok(defaults.gstProfiles.every(profile => profile.status === 'Draft'));
+});
+
+test('validates positive BOM quantities and permits decimal meter lengths only', () => {
+  assert.equal(validateBomQuantity(3, 'Nos.'), 3);
+  assert.equal(validateBomQuantity(2.5, 'm'), 2.5);
+  assert.throws(() => validateBomQuantity(2.5, 'Nos.'), /whole numbers/i);
+  assert.throws(() => validateBomQuantity(0, 'm'), /greater than zero/i);
+});
+
+test('new-generator material rates are explicit per-unit prices, independent of legacy pricing', () => {
+  const panel = {
+    description: 'PV module',
+    pricingBasis: 'solar-capacity-kwp',
+    customerUnitPrice: 18000,
+    capacityKwp: 0.64,
+    quotationUnitPrice: 14500
+  };
+  assert.equal(resolveMaterialQuotationUnitPrice(panel), 14500);
+  assert.throws(() => resolveMaterialQuotationUnitPrice({
+    ...panel,
+    quotationUnitPrice: ''
+  }), /new-generator unit selling price/i);
+  assert.equal(resolveMaterialQuotationUnitPrice({ description: 'Included item' }, true), 0);
+  assert.throws(() => resolveMaterialQuotationUnitPrice({
+    ...panel,
+    quotationUnitPrice: 0
+  }), /greater than zero/i);
 });
 
 test('validates payment milestones to exactly 100 percent', () => {
@@ -176,6 +214,47 @@ test('builds a compatible BOM with fixed, formula, and design quantities', () =>
     systemType: 'Hybrid', panelQuantity: 16, actualSolarCapacityKw: 10.24
   }, materials, null, { 'panel-row': 18 })[0].quantity, 18);
   assert.throws(() => buildConfiguredBom({ status: 'Draft', items: [] }, {}, [], null), /No active Bill of Materials/i);
+});
+
+test('builds BOM rows from inventory products and resolves quantities and rates', () => {
+  const bom = buildInventoryBom({
+    status: 'Active',
+    items: [
+      { id: 'panels', productId: 'panel', quantityMode: 'Formula', formula: 'Panel Quantity', mandatory: true, displayOrder: 1 },
+      { id: 'cable', productId: 'cable', quantityMode: 'Fixed', quantity: 25.5, mandatory: true, displayOrder: 2 }
+    ]
+  }, {
+    actualSolarCapacityKw: 5.12,
+    panelQuantity: 8,
+    inverterQuantity: 1,
+    batteryQuantity: 0
+  }, [
+    { id: 'panel', name: 'PV module', panelCapacityWp: 640, unit: 'Nos.', unitRate: 12000, status: 'Active' },
+    { id: 'cable', name: 'DC cable', brand: 'SolarWire', unit: 'm', unitRate: 12, status: 'Active' }
+  ]);
+
+  assert.deepEqual(bom.map(item => ({
+    productId: item.productId,
+    description: item.description,
+    quantity: item.quantity,
+    uom: item.uom,
+    unitRate: item.unitRate
+  })), [
+    { productId: 'panel', description: 'PV module', quantity: 8, uom: 'Nos.', unitRate: 12000 },
+    { productId: 'cable', description: 'DC cable', quantity: 25.5, uom: 'm', unitRate: 12 }
+  ]);
+});
+
+test('rejects mandatory BOM rows that reference missing inventory or invalid unit quantities', () => {
+  assert.throws(() => buildInventoryBom({
+    status: 'Active',
+    items: [{ id: 'missing', productId: 'unknown', quantityMode: 'Fixed', quantity: 1, mandatory: true }]
+  }, { actualSolarCapacityKw: 3 }, []), /missing or inactive/i);
+
+  assert.throws(() => buildInventoryBom({
+    status: 'Active',
+    items: [{ id: 'panel', productId: 'panel', quantityMode: 'Fixed', quantity: 2.5, mandatory: true }]
+  }, {}, [{ id: 'panel', name: 'PV module', unit: 'Nos.' }]), /whole numbers/i);
 });
 
 test('uses quantity price slabs across all BOM rows for the same material', () => {

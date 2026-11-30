@@ -185,6 +185,7 @@ body{background:var(--canvas);color:var(--ink)}
 .quote-line-components{white-space:pre-line;line-height:1.5}
 .quotation-component-list{margin-top:6px;color:#516258;font-size:9px;line-height:1.5}
 .quotation-component-list div{margin-top:2px}
+.print-document table.quotation-items tr.quotation-component-row td{color:#516258;font-size:8px}
 @media(max-width:850px){.quote-line-row{grid-template-columns:minmax(120px,1fr) auto auto auto}.quote-line-row>strong[data-quote-line-total]{align-self:center}}
 @media(max-width:600px){.quote-line-row{grid-template-columns:1fr auto}.quote-line-row>strong:first-child{grid-column:1/-1}.quote-line-row>*{min-width:0}}
 @page{size:A4 portrait;margin:12mm}

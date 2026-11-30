@@ -7,6 +7,7 @@ import {
 import { calculateSolarQuoteTotals, createDefaultSolarKits, normalizeSolarKitMaterials, referenceSolarKitMaterials, solarKitQuantityLabel } from './solar-kits.js';
 import {
   buildConfiguredBom,
+  buildInventoryBom,
   calculateConfiguredSubsidy,
   calculateConfiguredTax,
   calculateQuotationPricing,
@@ -14,10 +15,20 @@ import {
   defaultMaterialPricingBasis,
   effectiveGstRate,
   resolveCustomerPrice,
+  resolveMaterialQuotationUnitPrice,
   resolveMaterialUnitPrice,
   resolveSolarPackagePrice,
+  validateBomQuantity,
   validateMilestones
 } from './quotation-config.js';
+import {
+  QUOTATION_STATUSES,
+  bookingAdvanceVerified,
+  canTransitionQuotation,
+  normalizeQuotationStatus,
+  quotationTransitions,
+  requiredBookingAdvance
+} from './quotation-workflow.js';
 import { createDemoSolarData } from './demo-solar-data.js';
 
 /* SolarDesk CRM — functional browser demo and Firebase-powered multi-user portal. */
@@ -29,7 +40,7 @@ const num=n=>Number(n||0); const today=()=>new Date().toLocaleDateString('en-CA'
 const dateLabel=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'—';
 const stamp=()=>new Date().toISOString(); const fmtKw=v=>num(v).toLocaleString('en-IN',{maximumFractionDigits:1})+' kWp';
 const STAGES=['New','Contacted','Followup Scheduled','Followup Completed','Site Survey Scheduled','Site Survey Completed','Quotation Draft','Quotation Sent','Negotiation','Followup Negotiation','LoanProcess InProgress','LoanProcess Completed','Won','Lost','Junk'];
-const QUOTESTATUS=['Draft','Sent','Under Negotiation','Revised','Accepted','Rejected','Closed'];
+const QUOTESTATUS=QUOTATION_STATUSES;
 const DEFAULT_GST_RATE=8.9;
 const DEFAULT_QUOTATION_TERMS=Object.freeze({
  termsAndConditions:'This quotation is valid for up to 30 days only. Installation work will take 1 to 21 days and may change depending on site fitting conditions. Materials will be delivered to the client site; risk of loss transfers to the customer upon delivery. One year of free service support begins on completion of installation.',
@@ -48,10 +59,10 @@ const SOURCES=['Website','Google Ads','Instagram','Facebook','WhatsApp','Referra
 const QUOTATION_CONFIG_MODULES=[
  {collection:'kitCategories',title:'Solar Kit Categories',columns:['name','description','status'],fields:[['name','Category name','text',true],['description','Description','textarea'],['displayOrder','Display order','number'],['status','Status','status']]},
  {collection:'materialCategories',title:'Material Categories',columns:['name','status'],fields:[['name','Category name','text',true],['status','Status','status']]},
- {collection:'materialMaster',title:'Material Master',columns:['materialCode','description','materialCategory','capacityKwp','capacityKwh','northHeight','southHeight','make','uom','customerUnitPrice','status'],fields:[['materialCode','Material code','text',true],['materialCategory','Material category','materialCategory',true],['productCategory','Product category','productCategory',true],['description','Customer-facing description','textarea',true],['make','Make / brand','text'],['model','Model','text'],['capacity','Capacity / specification','text'],['capacityKwp','Panel capacity per item (kWp)','number'],['capacityKwh','Inverter capacity per item (kWh)','number'],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit (ft or m)','text'],['specification','Specification','textarea'],['uom','Unit of measure','text'],['panelClassification','Panel classification','panelClassification'],['systemCompatibility','System compatibility','systemCompatibility'],['productWarranty','Product warranty','text'],['performanceWarranty','Performance warranty','text'],['pricingBasis','Selling price basis','materialPricingBasis'],['customerUnitPrice','Default selling rate (₹)','number'],['purchaseCost','Purchase cost (internal, ₹)','number'],['customerPriceSlabs','Quantity price slabs','priceSlabs'],['displayInQuotation','Display in quotation','boolean'],['status','Status','status']]},
+ {collection:'materialMaster',title:'Material Master',columns:['materialCode','description','materialCategory','capacityKwp','capacityKwh','northHeight','southHeight','make','uom','quotationUnitPrice','customerUnitPrice','status'],fields:[['materialCode','Material code','text',true],['materialCategory','Material category','materialCategory',true],['productCategory','Product category','productCategory',true],['description','Customer-facing description','textarea',true],['make','Make / brand','text'],['model','Model','text'],['capacity','Capacity / specification','text'],['capacityKwp','Panel capacity per item (kWp)','number'],['capacityKwh','Inverter capacity per item (kWh)','number'],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit (ft or m)','text'],['specification','Specification','textarea'],['uom','Unit of measure','text'],['quotationUnitPrice','New generator unit selling price (₹)','number'],['panelClassification','Panel classification','panelClassification'],['systemCompatibility','System compatibility','systemCompatibility'],['productWarranty','Product warranty','text'],['performanceWarranty','Performance warranty','text'],['pricingBasis','Legacy package price basis','materialPricingBasis'],['customerUnitPrice','Legacy selling rate (₹)','number'],['purchaseCost','Purchase cost (internal, ₹)','number'],['customerPriceSlabs','Legacy quantity price slabs','priceSlabs'],['displayInQuotation','Display in quotation','boolean'],['status','Status','status']]},
  {collection:'systemConfigurations',title:'System Capacities',columns:['name','systemType','panelClassification','actualSolarCapacityKw','phase','status'],fields:[['name','Configuration name','text',true],['systemType','System type','systemType',true],['panelClassification','Panel classification','panelClassification',true],['nominalCapacityKw','Nominal inverter capacity (kW)','number',true],['panelWattageWp','Panel wattage (Wp)','number',true],['panelQuantity','Panel quantity','number',true],['actualSolarCapacityKw','Actual solar capacity (kWp)','computed'],['inverterCapacityKw','Inverter capacity (kW)','number',true],['inverterQuantity','Inverter quantity','number',true],['phase','Phase','phase',true],['batteryVoltage','Battery voltage','number'],['batteryCapacityAh','Battery capacity (Ah)','number'],['batteryQuantity','Battery quantity','number'],['batteryStorageCapacityKwh','Battery storage capacity (kWh)','number'],['status','Status','status']]},
- {collection:'structureConfigurations',title:'Mounting Structure & Supply Scope',columns:['name','supplyScope','structureMaterial','installationIncluded','civilWorkIncluded','status'],fields:[['name','Structure / scope name','text',true],['description','Description','textarea'],['supplyScope','Supply scope','supplyScope',true],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit','text'],['structureMaterial','Structure material','text'],['installationIncluded','Installation and commissioning included','boolean'],['civilWorkIncluded','Civil work included','boolean'],['additionalSpecifications','Additional specifications','textarea'],['customerScope','Customer scope','textarea'],['companyScope','Company scope','textarea'],['status','Status','status']]},
- {collection:'bomTemplates',title:'Bill of Materials Templates',columns:['name','kitCategoryId','systemType','status'],fields:[['name','Template name','text',true],['kitCategoryId','Kit category','kitCategoryId'],['systemType','System type','systemType'],['panelClassification','Panel classification','panelClassification'],['systemConfigurationId','System configuration','systemConfigurationId'],['phase','Phase','phase'],['structureConfigurationId','Structure configuration','structureConfigurationId'],['supplyScope','Supply scope','supplyScope'],['batteryConfiguration','Battery configuration','text'],['items','BOM items (JSON)','json',true],['status','Status','status']]},
+ {collection:'structureConfigurations',title:'Mounting Structure & Supply Scope',columns:['name','supplyScope','northHeight','southHeight','heightUnit','structureMaterial','installationIncluded','civilWorkIncluded','status'],fields:[['name','Structure / scope name','text',true],['description','Description','textarea'],['supplyScope','Supply scope','supplyScope',true],['northHeight','North-side height','number'],['southHeight','South-side height','number'],['heightUnit','Height unit','text'],['structureMaterial','Structure material','text'],['installationIncluded','Installation and commissioning included','boolean'],['civilWorkIncluded','Civil work included','boolean'],['additionalSpecifications','Additional specifications','textarea'],['customerScope','Customer scope','textarea'],['companyScope','Company scope','textarea'],['status','Status','status']]},
+ {collection:'bomTemplates',title:'BOM Templates',columns:['name','status'],fields:[['name','Template name','text',true],['items','Inventory products','json',true],['status','Status','status']]},
  {collection:'customerPriceBooks',title:'Customer Price Book',columns:['name','kitCategoryId','systemType','pricingMethod','customerSellingPrice','status'],fields:[['name','Price configuration name','text',true],['kitCategoryId','Kit category','kitCategoryId',true],['systemConfigurationId','System configuration','systemConfigurationId',true],['systemType','System type','systemType',true],['panelClassification','Panel classification','panelClassification'],['phase','Phase','phase',true],['batteryConfiguration','Battery configuration','text'],['structureConfigurationId','Structure configuration','structureConfigurationId'],['supplyScope','Supply scope','supplyScope',true],['pricingMethod','Pricing method','pricingMethod',true],['customerSellingPrice','Fixed customer selling price','number'],['pricePerKw','Customer price per kWp','number'],['capacitySlabs','Capacity slabs (JSON)','json'],['gstProfileId','GST profile','gstProfileId',true],['gstInclusion','GST inclusion','gstInclusion',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
  {collection:'solarPackages',title:'Solar Packages & Pricing',columns:['name','systemType','nominalCapacityKw','actualSolarCapacityKw','panelClassification','structureName','pricingMethod','customerSellingPrice','gstInclusion','effectiveFrom','status'],fields:[['name','Package name','text',true],['description','Package notes','textarea'],['kitCategoryId','Solar kit category','kitCategoryId',true],['systemConfigurationId','System capacity and classification','systemConfigurationId',true],['structureConfigurationId','Mounting structure and supply scope','structureConfigurationId',true],['bomTemplateId','Bill of materials','bomTemplateId',true],['pricingMethod','Package pricing method','packagePricingMethod',true],['markupPercent','Cost-plus markup (%)','number'],['marginPercent','Target gross margin (%)','number'],['ratePerKw','Selling rate per kW (₹)','number'],['capacityBasis','Per-kW capacity basis','capacityBasis'],['customerSellingPrice','Fixed price / calculated price (₹)','number'],['allowBelowCost','Allow approved below-cost price','boolean'],['belowCostReason','Below-cost approval reason','text'],['gstProfileId','GST profile','gstProfileId',true],['gstInclusion','GST treatment','gstInclusion',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
  {collection:'gstProfiles',title:'GST Profiles',columns:['name','effectiveRate','effectiveFrom','effectiveTo','status'],fields:[['name','Profile name','text',true],['allocations','Tax allocation rows (JSON)','json',true],['effectiveFrom','Effective from','date'],['effectiveTo','Effective to','date'],['status','Status','status']]},
@@ -102,7 +113,7 @@ function normalizePaymentStatus(status){return ({Pending:'Promised',Received:'Ve
 const terminalLeadStage=stage=>['Lost','Junk'].includes(stage);
 const completedLeadStage=stage=>stage==='Won';
 function verifiedPaymentsForLead(leadId){return (db.payments||[]).filter(payment=>payment.leadId===leadId&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status)))}
-function contractValueForLead(leadId){const accepted=db.quotations.find(quote=>quote.leadId===leadId&&quote.status==='Accepted');return num(accepted?.customerPayable??accepted?.price)}
+function contractValueForLead(leadId){const accepted=db.quotations.find(quote=>quote.leadId===leadId&&['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quote.status)));return num(accepted?.customerPayable??accepted?.price)}
 function verifiedCollectionPercent(leadId){const contract=contractValueForLead(leadId);if(contract<=0)return 0;const verifiedTotal=verifiedPaymentsForLead(leadId).reduce((sum,payment)=>{const taxable=num(payment.amount);const gst=num(payment.gstAmount)>0?num(payment.gstAmount):taxable*num(payment.gstRate)/100;return sum+taxable+gst},0);return Math.min(100,verifiedTotal/contract*100)}
 function executionGateForLead(leadId){const percent=verifiedCollectionPercent(leadId);return {allowed:percent>=80||Boolean((db.installations||[]).find(project=>project.leadId===leadId)?.capexOverrideApproved),percent}}
 function completionGateForProject(project){if(!project)return{allowed:false,reasons:['Project not found']};const reasons=[];if(progress(project)<100)reasons.push('All project milestones must be completed');if(!project.technicalSignoff?.approved)reasons.push('Technical sign-off is required');const percent=verifiedCollectionPercent(project.leadId);if(!isDemo&&percent<99.995)reasons.push(`100% verified financial reconciliation is required. Current verified collection is ${percent.toFixed(1)}%.`);return{allowed:reasons.length===0,reasons}}
@@ -112,11 +123,11 @@ async function syncLeadStatus(leadId){
  const activeLoans=(db.loans||[]).filter(loan=>loan.leadId===leadId&&!['Rejected','Closed'].includes(loan.status));
  if(activeLoans.some(loan=>['Sanctioned','Disbursed'].includes(loan.status)))return setStage('LoanProcess Completed');
  if(activeLoans.some(loan=>['Application','Submitted','Under Review','On Hold'].includes(loan.status)))return setStage('LoanProcess InProgress');
- const activeQuotes=(db.quotations||[]).filter(q=>q.leadId===leadId&&!['Rejected','Closed'].includes(q.status));
- if(activeQuotes.some(q=>q.status==='Accepted'))return setStage('Won');
- if(activeQuotes.some(q=>q.status==='Under Negotiation'||q.status==='Revised'||q.status==='Negotiation'))return setStage('Negotiation');
- if(activeQuotes.some(q=>q.status==='Sent'||q.status==='Quote Sent'||q.status==='Quotation Sent'))return setStage('Quotation Sent');
- if(activeQuotes.some(q=>q.status==='Draft'||q.status==='Quotation Draft'))return setStage('Quotation Draft');
+ const activeQuotes=(db.quotations||[]).filter(q=>q.leadId===leadId&&!['Rejected','Expired','Cancelled','Revised'].includes(normalizeQuotationStatus(q.status)));
+ if(activeQuotes.some(q=>['Accepted','Converted to Project'].includes(normalizeQuotationStatus(q.status))))return setStage('Won');
+ if(activeQuotes.some(q=>['Under Negotiation','Revision Requested'].includes(normalizeQuotationStatus(q.status))||q.status==='Negotiation'))return setStage('Negotiation');
+ if(activeQuotes.some(q=>normalizeQuotationStatus(q.status)==='Sent'||q.status==='Quote Sent'||q.status==='Quotation Sent'))return setStage('Quotation Sent');
+ if(activeQuotes.some(q=>['Draft','Approved','Pending Approval'].includes(normalizeQuotationStatus(q.status))||q.status==='Quotation Draft'))return setStage('Quotation Draft');
  const activeSurveys=(db.surveys||[]).filter(s=>s.leadId===leadId&&!['Closed','Cancelled'].includes(s.status));
  const surveyStatuses=activeSurveys.map(s=>normalizeSurveyStatus(s.status));
  if(surveyStatuses.some(status=>status==='Completed'))return setStage('Site Survey Completed');
@@ -136,8 +147,8 @@ const DEFAULT_PAYMENT_MILESTONES=[{name:'Advance',percent:10,trigger:'Before exe
 const INVOICE_TYPES=['Proforma Invoice','Tax Invoice','Stage Payment Request'];
 const PAYMENT_MODES=['UPI','Bank transfer','Cheque','Cash','Payment gateway','Other'];
 function defaultInvoiceSettings(){return {invoicePrefix:'INV',taxMode:'split',gstin:'',address:'',state:'',bankName:'',bankAccount:'',ifsc:'',paymentTerms:'Due within 15 days',reminderOffsets:[3,0,7],milestones:DEFAULT_PAYMENT_MILESTONES.map(item=>({...item}))}}
-const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My Profile','ACCOUNT PROFILE','View your Solar Company Name account and sign-in details.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
-let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages';
+const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationPreview:['Quotation Generator','PRODUCT-BASED QUOTATIONS','Build a solar proposal from inventory products, additional charges, GST and payment milestones.'],bomTemplates:['BOM Templates','REUSABLE BILL OF MATERIALS','Configure active material lists and quantity rules used by the Quotation Generator.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My & Company Profile','ACCOUNT & QUOTATION DEFAULTS','Manage your account, company details and default quotation text.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
+let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages',quotationPreviewState=null;
 const requestedDemo=new URLSearchParams(window.location.search).get('demo')==='1';
 const requestedPlan=new URLSearchParams(window.location.search).get('plan');
 const requestedDemoPlan=requestedDemo&&Object.prototype.hasOwnProperty.call(PLAN_LIMITS,requestedPlan)?requestedPlan:null;
@@ -163,7 +174,7 @@ const activeRoleCount=(role,users=db.users,exceptId='')=>users.filter(user=>user
 const teamPlanRoles=(team,existing)=>{const roles=superAdmin()?['business_owner',...teamRoles(team)]:businessManager()?teamRoles(team):[memberRole(team)];return roles.filter(role=>canonicalRole(existing?.role)===role||activeRoleCount(role,db.users,existing?.active===true?existing.id:'')<planRoleLimit(role))};
 const teamHasAvailableRole=team=>canManageTeam(team)&&teamPlanRoles(team).some(role=>activeRoleCount(role)<planRoleLimit(role));
 function updatePublicPricing(){document.querySelectorAll('[data-plan-monthly]').forEach(element=>{const plan=PLAN_LIMITS[element.dataset.planMonthly];if(plan)element.textContent=money(plan.monthlyPrice)});document.querySelectorAll('[data-plan-annual]').forEach(element=>{const plan=PLAN_LIMITS[element.dataset.planAnnual];if(plan)element.textContent=plan.annualPrice?`${money(plan.annualPrice)} / year`:'Self-service only'});document.querySelectorAll('[data-plan-seats]').forEach(element=>{const plan=PLAN_LIMITS[element.dataset.planSeats];if(plan)element.replaceChildren(...planSeatDescription(element.dataset.planSeats).split('\n').map(text=>{const line=document.createElement('span');line.textContent=text;return line}))})}
-const companyName=()=>superAdmin()?db.workspace?.name||'Select a company':isDemo?DEMO_COMPANY_NAME:db.workspace?.name||window.SOLARCRM_COMPANY_NAME||'Solar Company Name';
+const companyName=()=>superAdmin()?db.workspace?.name||'Select a company':db.workspace?.name||(isDemo?DEMO_COMPANY_NAME:window.SOLARCRM_COMPANY_NAME||'Solar Company Name');
 const businessManager=()=>currentUser?.role==='business_owner'||currentUser?.role==='admin'||superAdmin();
 const superAdmin=()=>currentUser?.role==='super_admin';
 const salesManager=()=>currentUser?.role==='sales_manager'||currentUser?.role==='manager';
@@ -181,7 +192,7 @@ const $app=$('#app');
 function userPlanLimitError(existing,profile){if(!profile.active)return'';if(existing?.active===true&&canonicalRole(existing.role)===canonicalRole(profile.role))return'';const role=canonicalRole(profile.role),limit=planRoleLimit(role),count=activeRoleCount(role,db.users,existing?.active===true?existing.id:'');if(count+1>limit)return limit===0?`${workspacePlan().name} does not include ${roleLabel(role)} accounts.`:`${workspacePlan().name} allows up to ${limit} ${roleLabel(role)}${limit===1?'':'s'}.`;return''}
 function applyDemoPlan(planId){const plan=PLAN_LIMITS[planId];if(!isDemo||!plan)throw Error('Choose a valid plan from the demo portal.');db.workspace.plan=planId;const eligible=db.users.filter(user=>user.role!=='super_admin'),priority=user=>['business_owner','admin'].includes(user.role)?0:user.id===uid()?1:2,remainingCaps={...plan.roleCaps},activeUsers=eligible.filter(user=>user.active===true).sort((a,b)=>priority(a)-priority(b));let deactivatedCount=0,activatedCount=0;for(const user of activeUsers){const role=canonicalRole(user.role);if((remainingCaps[role]||0)>0){if(Number.isFinite(remainingCaps[role]))remainingCaps[role]--}else{user.active=false;user.seatLimitDeactivated=true;deactivatedCount++}}const activeCounts=Object.fromEntries(Object.keys(plan.roleCaps).map(role=>[role,activeRoleCount(role,eligible)]));for(const user of eligible.filter(user=>user.active!==true&&user.seatLimitDeactivated!==false).sort((a,b)=>priority(a)-priority(b))){const role=canonicalRole(user.role),cap=planRoleLimit(role,plan);if((activeCounts[role]||0)<cap){user.active=true;user.seatLimitDeactivated=false;activeCounts[role]++;activatedCount++}}db.workspace.activeUserCount=eligible.filter(user=>user.active===true).length;const signedInUser=db.users.find(user=>user.id===uid());if(signedInUser&&signedInUser.role!=='super_admin'&&!signedInUser.active){const fallback=db.users.find(user=>user.active===true&&['business_owner','admin'].includes(user.role))||db.users.find(user=>user.active===true&&user.role!=='super_admin');if(fallback){currentUser=normalizeUser(fallback);try{localStorage.setItem(demoUserStorageKey,fallback.id)}catch{}}}saveDemo();return {activatedCount,deactivatedCount}}
 function planSeatChangeNote(changes,seats){const parts=[];if(changes.deactivatedCount)parts.push(`${changes.deactivatedCount} account${changes.deactivatedCount===1?' was':'s were'} disabled`);if(changes.activatedCount)parts.push(`${changes.activatedCount} previously plan-disabled account${changes.activatedCount===1?' was':'s were'} reactivated`);return parts.length?` ${parts.join('; ')} to fit the ${planSeatLabelFor(seats)} plan allocation.`:''}
-function featurePageAllowed(page){if(superAdmin())return Boolean(PAGES[page]);if(page==='quotationConfig')return businessManager();if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
+function featurePageAllowed(page){if(['quotationPreview','quotations','bomTemplates'].includes(page))return !superAdmin()&&planHasFeature('quotations');if(page==='quotationConfig')return false;if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
 function updateSalesLinks(){
  const email=String(window.SOLARCRM_SALES_EMAIL||'').trim(),phone=String(window.SOLARCRM_WHATSAPP_NUMBER||'').replace(/\D/g,''),salesPhone=String(window.SOLARCRM_SALES_PHONE||'').replace(/\D/g,''),booking=String(window.SOLARCRM_DEMO_BOOKING_URL||'').trim();
  const validEmail=/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email),validPhone=phone.length>=8,validSalesPhone=salesPhone.length>=10&&salesPhone.length<=15;
@@ -210,11 +221,34 @@ function seed(){
  const installations=leads.filter(l=>l.stage==='Won').map((l,i)=>({id:'I-'+i,leadId:l.id,assignedTo:users[10+(i%5)].id,capacityKw:l.capacityKw,status:INSTALLSTATUS[(i*2+1)%INSTALLSTATUS.length],targetDate:isoOffset(14+i*7),installer:'Partner EPC '+(i+1),notes:'Material order and site coordination in progress.',createdAt:stamp(),createdBy:l.assignedTo}));
  const payments=installations.map((p,i)=>({id:'P-'+i,leadId:p.leadId,assignedTo:p.assignedTo,kind:'Advance',amount:Math.round(p.capacityKw*43000*.2),status:i%3===0?'Pending':'Received',dueDate:isoOffset(i-3),createdAt:stamp(),createdBy:p.assignedTo}));
  const inventory=[
-  {id:'SKU-PANEL-550',name:'550W Mono PERC Solar Panel',category:'Solar Panel',brand:'Sample Solar',unit:'piece',quantity:96,lowStockAt:20,unitRate:11500,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'},
-  {id:'SKU-INV-5KW',name:'5 kW On-grid Inverter',category:'Inverter',brand:'Sample Solar',unit:'piece',quantity:11,lowStockAt:3,unitRate:42000,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'},
-  {id:'SKU-CABLE-1M',name:'DC Solar Cable',category:'Balance of System',brand:'Sample Solar',unit:'meter',quantity:2000,lowStockAt:250,unitRate:85,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}
+  {id:'SKU-PANEL-550',name:'550W Mono PERC Solar Panel',category:'Solar Panel',brand:'EVVO',panelCapacityWp:550,panelClassification:'',unit:'piece',quantityPerSystem:1,priceSlabs:[],quantity:96,lowStockAt:0,unitRate:11500,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}
  ];
  const demoSolarData=createDemoSolarData(stamp());
+ const demo3kwProducts=[
+  {id:'SKU-3KW-NDCR-PANEL',materialId:'DEMO-MAT-PV-640',name:'640 Wp Solar Panel (NDCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:640,panelClassification:'NDCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
+  {id:'SKU-3KW-DCR-PANEL',materialId:'DEMO-MAT-PV-600',name:'600 Wp Solar Panel (DCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:600,panelClassification:'DCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
+  {id:'SKU-3KW-INV-ONGRID-SP',materialId:'DEMO-MAT-INV-ONGRID-3-1PH',name:'Single-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:3,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-3KW-MONITORING',materialId:'DEMO-MAT-MONITORING',name:'Monitoring Device',category:'Balance of System',solarCapacityKw:3,brand:'EVVO',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-3KW-ACDB',materialId:'DEMO-MAT-ACDB',name:'AC Distribution Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-3KW-DCDB',materialId:'DEMO-MAT-DCDB',name:'DC Combiner Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-3KW-DC-CABLE',materialId:'DEMO-MAT-DC-CABLE',name:'DC Cable (25+25 m)',category:'Balance of System',solarCapacityKw:3,brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:50},
+  {id:'SKU-3KW-AC-CABLE',materialId:'DEMO-MAT-AC-CABLE',name:'AC Cable · Single phase (35+35 m)',category:'Balance of System',solarCapacityKw:3,phase:'Single Phase',brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:70},
+  {id:'SKU-3KW-EARTH-CABLE',materialId:'DEMO-MAT-EARTH-CABLE',name:'Earth Cable',category:'Balance of System',solarCapacityKw:3,brand:'Polycab',unit:'meter',quantityPerSystem:80},
+  {id:'SKU-3KW-EARTHING-KIT',materialId:'DEMO-MAT-EARTHING-KIT',name:'Earth bit (3 Nos.)',category:'Balance of System',solarCapacityKw:3,brand:'Gravin',unit:'Nos.',quantityPerSystem:3},
+  {id:'SKU-3KW-LIGHTNING-ARRESTER',materialId:'DEMO-MAT-LIGHTNING-ARRESTER',name:'Lightning arrester (1 m without mast)',category:'Balance of System',solarCapacityKw:3,brand:'EXCEL',unit:'Nos.',quantityPerSystem:1},
+  {id:'SKU-3KW-ACCESSORIES',materialId:'DEMO-MAT-ACCESSORIES',name:'Other accessories (bolt, nut, connectors, etc.)',category:'Balance of System',solarCapacityKw:3,brand:'',unit:'lot',quantityPerSystem:1},
+  {id:'SKU-3KW-AC-CABLE-3PH',materialId:'DEMO-MAT-AC-CABLE',name:'AC Cable · Three phase (40 m)',category:'Balance of System',solarCapacityKw:3,phase:'Three Phase',brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:40}
+ ].map(product=>{
+  const material=demoSolarData.configurations.materialMaster.find(item=>item.id===product.materialId);
+  return {...product,brand:product.brand??material?.make??'',quantity:10,lowStockAt:0,unitRate:num(material?.customerUnitPrice),gstRate:DEFAULT_GST_RATE,priceSlabs:product.priceSlabs||[],shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}
+ });
+ inventory.push(...demo3kwProducts);
+ const demoStructureProducts=[
+  {id:'SKU-3KW-STRUCTURE-STANDARD',name:'Standard Mounting Structure (North 4 ft / South 2.5 ft)',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]},
+  {id:'SKU-3KW-STRUCTURE-HIGH-RAISED',name:'High Raised Mounting Structure (North 8.5 ft / South 7 ft)',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]},
+  {id:'SKU-3KW-STRUCTURE-MINI-RAIL',name:'Mini Rail Structure',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]}
+ ].map(product=>({...product,quantity:10,lowStockAt:0,unitRate:0,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}));
+ inventory.push(...demoStructureProducts);
  const solarKits=demoSolarData.solarKits.map(kit=>({...kit,createdBy:'demo-admin'}));
  const surveys=[
   {id:'SUR-001',leadId:'L-002',assignedTo:'demo-project-1',surveyDate:isoOffset(-4),status:'Completed',roofArea:920,shading:'Light',discom:'TANGEDCO',connectionPhase:'Single phase',photoLinks:[],notes:'South-facing terrace; clear access and good panel layout.',createdAt:stamp(),createdBy:'demo-project-1'},
@@ -247,7 +281,7 @@ function seed(){
   {id:'TKT-003',leadId:'L-013',assignedTo:'demo-project-3',ticketNo:'SRV-2026-006',ticketType:'Net meter',priority:'Normal',openedOn:isoOffset(-18),dueDate:isoOffset(-10),status:'Resolved',notes:'Net-meter reading mismatch corrected after DISCOM inspection.',createdAt:stamp(),createdBy:'demo-project-3'}
  ];
  const salesOrders=quotations.filter(q=>q.status==='Accepted').map((q,i)=>({id:'SO-'+String(i+1).padStart(3,'0'),leadId:q.leadId,quotationId:q.id,assignedTo:q.assignedTo,status:'Confirmed',contractBasis:'GST inclusive',initialDepositPercent:20,contractValue:q.customerPayable??q.price,createdAt:q.createdAt,createdBy:q.createdBy}));
- return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings:defaultInvoiceSettings(),workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys,subsidies,loans,inventory,catalog:inventory.map(({id,name,category,brand,unit,unitRate,gstRate})=>({id,name,category,brand,unit,unitRate,gstRate})),solarKits,...demoSolarData.configurations,stockMovements,amcs,serviceTickets,history:[]};
+ return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings:defaultInvoiceSettings(),workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys,subsidies,loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,stockMovements,amcs,serviceTickets,history:[]};
 }
 function saveDemo(){if(isDemo)try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(e){console.warn('Demo browser storage unavailable',e)}}
 function mergeDemoQuotationConfigurations(configurations,defaults){
@@ -270,6 +304,55 @@ function mergeDemoQuotationConfigurations(configurations,defaults){
    if(num(existing.capacityKwh)<=0&&num(record.capacityKwh)>0)existing.capacityKwh=record.capacityKwh;
   }
   configurations.demoMaterialMasterVersion=4;
+ }
+ if(Number(configurations.demoMaterialMasterVersion||0)<5){
+  for(const collection of ['systemConfigurations','bomTemplates','solarPackages']){
+   const records=configurations[collection]||[];
+   for(const record of defaults[collection]||[]){
+    const index=records.findIndex(item=>item.id===record.id);
+    if(index>=0&&String(record.id||'').startsWith('DEMO-'))records[index]={...records[index],...record}
+   }
+   configurations[collection]=records
+  }
+  configurations.demoMaterialMasterVersion=5;
+ }
+ if(Number(configurations.demoMaterialMasterVersion||0)<6){
+  for(const collection of ['materialMaster','bomTemplates']){
+   const records=configurations[collection]||[];
+   for(const record of defaults[collection]||[]){
+    const index=records.findIndex(item=>item.id===record.id);
+    if(index>=0&&String(record.id||'').startsWith(collection==='materialMaster'?'DEMO-MAT-':'DEMO-BOM-')){
+     records[index]={...records[index],...record}
+    }
+   }
+   configurations[collection]=records
+  }
+  configurations.demoMaterialMasterVersion=6;
+ }
+ if(Number(configurations.demoMaterialMasterVersion||0)<7){
+  for(const record of defaults.bomTemplates||[]){
+   const index=(configurations.bomTemplates||[]).findIndex(item=>item.id===record.id);
+   if(index>=0&&String(record.id||'').startsWith('DEMO-BOM-')){
+    configurations.bomTemplates[index]={...configurations.bomTemplates[index],...record}
+   }
+  }
+  for(const record of defaults.materialMaster||[]){
+   if(!['DEMO-MAT-DC-CABLE','DEMO-MAT-AC-CABLE','DEMO-MAT-EARTHING-KIT',
+    'DEMO-MAT-EARTH-CABLE','DEMO-MAT-LIGHTNING-ARRESTER'].includes(record.id))continue;
+   const existing=(configurations.materialMaster||[]).find(item=>item.id===record.id);
+   if(existing){
+    existing.description=record.description;
+    existing.capacity=record.capacity;
+   }
+  }
+  configurations.demoMaterialMasterVersion=7;
+ }
+ if(Number(configurations.demoMaterialMasterVersion||0)<8){
+  configurations.materialMaster=[];
+  configurations.bomTemplates=[];
+  configurations.solarPackages=[];
+  configurations.customerPriceBooks=[];
+  configurations.demoMaterialMasterVersion=8;
  }
  for(const module of QUOTATION_CONFIG_MODULES){
   const collection=module.collection,records=configurations[collection]||[];
@@ -298,16 +381,72 @@ function mergeDemoQuotationConfigurations(configurations,defaults){
   }
   configurations[collection]=records
  }
+ mergeDemoCatalogProducts(configurations,defaults);
  return configurations
 }
-function mergeDemoSolarKits(kits,defaults){
+function mergeDemoCatalogProducts(configurations,defaults){
+ const refreshSeedProducts=Number(configurations.demoInventoryProductVersion||0)<1;
+ configurations.inventory=(configurations.inventory||[]).filter(item=>!['SKU-INV-5KW','SKU-CABLE-1M'].includes(item.id));
+ configurations.catalog=(configurations.catalog||[]).filter(item=>!['SKU-INV-5KW','SKU-CABLE-1M'].includes(item.id));
+ const legacyNames={
+  'SKU-3KW-NDCR-PANEL':['640 Wp Solar Panel · 3 kW NDCR'],
+  'SKU-3KW-DCR-PANEL':['600 Wp Solar Panel · 3 kW DCR'],
+  'SKU-3KW-INV-ONGRID-SP':['3 kW Single-Phase On-Grid Inverter'],
+  'SKU-3KW-MONITORING':['Monitoring Device · 3 kW System'],
+  'SKU-3KW-ACDB':['AC Distribution Box · 3 kW System'],
+  'SKU-3KW-DCDB':['DC Combiner Box · 3 kW System'],
+  'SKU-3KW-DC-CABLE':['DC Solar Cable · 3 kW System','DC Solar Cable'],
+  'SKU-3KW-AC-CABLE':['AC Solar Cable · 3 kW System','AC Solar Cable'],
+  'SKU-3KW-EARTH-CABLE':['Earthing Cable · 3 kW System','Earthing Cable'],
+  'SKU-3KW-EARTHING-KIT':['Earthing Kit · 3 kW System','Earthing Kit'],
+  'SKU-3KW-LIGHTNING-ARRESTER':['Lightning Arrester · 3 kW System','Lightning Arrester'],
+  'SKU-3KW-ACCESSORIES':['Solar BOS Accessories · 3 kW System','Solar BOS Accessories']
+ };
+ const isSeedProduct=product=>product.id==='SKU-PANEL-550'||String(product.id||'').startsWith('SKU-3KW-');
+ const catalogFields=['id','name','category','brand','solarCapacityKw','panelCapacityWp','panelClassification',
+  'unit','unitRate','gstRate','quantityPerSystem','priceSlabs'];
+ for(const product of defaults.inventory||[]){
+  let existing=configurations.inventory.find(item=>item.id===product.id);
+  if(!existing&&isSeedProduct(product)){existing={...product};configurations.inventory.push(existing)}
+  if(!existing)continue;
+  if(refreshSeedProducts&&isSeedProduct(product))Object.assign(existing,product);
+  if(!existing.solarCapacityKw&&product.solarCapacityKw)existing.solarCapacityKw=product.solarCapacityKw;
+  if(!existing.panelCapacityWp&&product.panelCapacityWp)existing.panelCapacityWp=product.panelCapacityWp;
+  if(!existing.panelClassification&&product.panelClassification)existing.panelClassification=product.panelClassification;
+  if(product.unit)existing.unit=product.unit;
+  if(product.quantityPerSystem!==undefined)existing.quantityPerSystem=product.quantityPerSystem;
+  delete existing.capacity;
+  if((legacyNames[existing.id]||[]).includes(existing.name))existing.name=product.name;
+  const catalogProduct=configurations.catalog.find(item=>item.id===existing.id||item.inventoryId===existing.id);
+  if(!catalogProduct&&isSeedProduct(product)){
+   configurations.catalog.push(Object.fromEntries(catalogFields.filter(field=>existing[field]!==undefined).map(field=>[field,existing[field]])))
+  }else{
+   if(catalogProduct&&refreshSeedProducts&&isSeedProduct(product)){
+    for(const field of catalogFields)if(existing[field]!==undefined)catalogProduct[field]=existing[field];
+   }
+   if(catalogProduct&&!catalogProduct.solarCapacityKw&&existing.solarCapacityKw)catalogProduct.solarCapacityKw=existing.solarCapacityKw;
+   if(catalogProduct&&!catalogProduct.panelCapacityWp&&existing.panelCapacityWp)catalogProduct.panelCapacityWp=existing.panelCapacityWp;
+   if(catalogProduct&&!catalogProduct.panelClassification&&existing.panelClassification)catalogProduct.panelClassification=existing.panelClassification;
+   if(catalogProduct&&product.unit)catalogProduct.unit=product.unit;
+   if(catalogProduct&&product.quantityPerSystem!==undefined)catalogProduct.quantityPerSystem=product.quantityPerSystem;
+   if(catalogProduct)delete catalogProduct.capacity;
+   if(catalogProduct&&(legacyNames[existing.id]||[]).includes(catalogProduct.name))catalogProduct.name=existing.name
+  }
+ }
+ configurations.demoInventoryProductVersion=1;
+}
+function mergeDemoSolarKits(kits,defaults,refreshDemoSource=false){
  const emptyDefaultTemplates=new Set(['solar-kit-budgetary','solar-kit-standard','solar-kit-premium']);
  const result=(kits||[]).filter(kit=>!(emptyDefaultTemplates.has(kit.defaultTemplateId)
   &&Array.isArray(kit.pricing)&&kit.pricing.every(row=>num(row.price)===0)));
  for(const template of defaults){
-  const existing=result.find(kit=>kit.defaultTemplateId===template.defaultTemplateId||kit.id===template.id);
+  const existing=result.find(kit=>(template.defaultTemplateId&&kit.defaultTemplateId===template.defaultTemplateId)||kit.id===template.id);
   if(!existing){result.push(template);continue}
   existing.defaultTemplateId=existing.defaultTemplateId||template.defaultTemplateId;
+  if(refreshDemoSource&&String(template.id||'').startsWith('DEMO-KIT-')){
+   Object.assign(existing,template);
+   continue
+  }
   if(existing.id===template.id){
    existing.pricing=template.pricing;
    existing.priceBasis=template.priceBasis;
@@ -316,7 +455,7 @@ function mergeDemoSolarKits(kits,defaults){
  }
  return result.map(kit=>({...normalizeSolarKitMaterials(kit),pricing:[]}));
 }
-function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
+function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits,Number(db.demoMaterialMasterVersion||0)<7);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
 function loginError(e){let msg=e?.message||'Unable to sign in.';if(msg.includes('auth/invalid-credential')||msg.includes('auth/wrong-password'))msg='Incorrect email or password.';if(msg.includes('auth/operation-not-allowed'))msg='Google sign-in is not enabled for this Firebase project. Ask the administrator to enable the Google provider.';if(msg.includes('auth/unauthorized-domain'))msg='This website domain is not authorized for Firebase sign-in. Ask the administrator to add it in Firebase Authentication settings.';if(msg.includes('auth/popup-blocked'))msg='The Google sign-in popup was blocked. Allow popups for this site and try again.';if(msg.includes('Missing or insufficient permissions'))msg='You do not have permission for this workspace. Check the user profile and Firestore rules.';$('#login-error').textContent=msg;toast(msg,true)}
 async function initFirebase(){
  isDemo=false;$('#login').classList.remove('hidden');const v='13.1.0';const [app,auth,store]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`)]);
@@ -387,6 +526,7 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  await ensureDefaultSolarKits();
  db.invoiceSettings=defaultInvoiceSettings();
  if(superAdmin()||canManageFinance()||projectManager()){const settingsSnapshot=await getDoc(doc(fb.store,'invoiceSettings',tenantId()));if(settingsSnapshot.exists())db.invoiceSettings={...defaultInvoiceSettings(),...settingsSnapshot.data()}}
+ db.quotations=(db.quotations||[]).map(quote=>({...quote,status:normalizeQuotationStatus(quote.status)}));
  db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));
  db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));
  db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));
@@ -396,12 +536,28 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  else if(projectManager())db.users=[{...currentUser},...await getAllDocuments((collectionFn,queryFn,clauses)=>queryFn(collectionFn(fb.store,'users'),...userFilters,where('role','in',['sales_manager','manager','sales_executive','sales','project_executive']),...clauses))].map(normalizeUser);
  if(businessManager())db.users=db.users.map(normalizeUser);
  else db.users=[{...currentUser}];
+ await expireOpenQuotations();
+ await reconcileAcceptedQuotations();
 }
 async function createHistory(entry){const item={...entry,tenantId:tenantId(),feature:({sales:'leads',quotation:'quotations',quotationConfig:'quotations',followup:'followups',collection:'payments',invoice:'payments',creditNote:'payments',paymentMilestone:'payments',paymentReceipt:'payments',paymentReminder:'payments',project:'installations',survey:'surveys',subsidy:'subsidies',loan:'loans',inventory:'inventory',amc:'afterSales',serviceTicket:'afterSales'})[entry.recordType],actorId:uid(),actorName:currentUser.name||'Team member',createdAt:stamp()};if(isDemo){item.id='H-'+Date.now().toString(36)+Math.floor(Math.random()*999);db.history.unshift(item);saveDemo();return item.id}const r=await fb.api.addDoc(fb.api.collection(fb.store,'history'),item);return r.id}
 function historyValue(field,value){if(value===undefined||value===null||value==='')return '(empty)';if(field==='assignedTo')return personOf(value);if(field==='leadId')return leadOf(value)?.customerName||String(value);if(field==='milestones'&&Array.isArray(value))return value.map(item=>`${item.name}: ${item.status}`).join('; ');if(typeof value==='boolean')return value?'Yes':'No';return String(value)}
+function nextQuotationSequence(){return Math.max(0,...(db.quotations||[]).map(quote=>{const match=String(quote.quotationNumber||quote.id||'').match(/^Q-(\d+)$/i);return Math.max(num(quote.sequence),Number(match?.[1]||0))}))+1}
+function formatQuotationNumber(sequence){return `Q-${String(sequence).padStart(3,'0')}`}
+function quotationReference(quote){return quote?.quotationNumber||quote?.id||'Quotation'}
 async function writeRecord(col,item,id){item={...item,tenantId:tenantId()};const recordType=HISTORY_TYPES[col],tracksHistory=Boolean(recordType),previous=tracksHistory?db[col].find(r=>r.id===id):null;let recordId=id;
- if(isDemo){db[col]=db[col]||[];if(id){let i=db[col].findIndex(r=>r.id===id);if(i>=0)db[col][i]={...db[col][i],...item};else throw Error('Record not found')}else{item.id=col.slice(0,1).toUpperCase()+'-'+Date.now().toString(36)+Math.floor(Math.random()*999);db[col].unshift(item);recordId=item.id}saveDemo()}
+ if(isDemo){db[col]=db[col]||[];if(id){let i=db[col].findIndex(r=>r.id===id);if(i>=0)db[col][i]={...db[col][i],...item};else throw Error('Record not found')}else{if(col==='quotations'){const sequence=nextQuotationSequence();item={...item,sequence,quotationNumber:formatQuotationNumber(sequence)}}item.id=col.slice(0,1).toUpperCase()+'-'+Date.now().toString(36)+Math.floor(Math.random()*999);db[col].unshift(item);recordId=item.id}saveDemo()}
  else if(id){await fb.api.updateDoc(fb.api.doc(fb.store,col,id),{...item,tenantId:tenantId()});db[col]=db[col]||[];const index=db[col].findIndex(record=>record.id===id);if(index>=0)db[col][index]={...db[col][index],...item}}
+ else if(col==='quotations'){
+  const {collection,doc,runTransaction}=fb.api,quoteRef=doc(collection(fb.store,col)),sequenceRef=doc(fb.store,'quotationSequences',tenantId());let savedRecord;
+  await runTransaction(fb.store,async transaction=>{
+   const sequenceSnapshot=await transaction.get(sequenceRef),sequence=sequenceSnapshot.exists()?num(sequenceSnapshot.data().value)+1:1;
+   savedRecord={...item,tenantId:tenantId(),sequence,quotationNumber:formatQuotationNumber(sequence)};
+   if(sequenceSnapshot.exists())transaction.update(sequenceRef,{value:sequence,latestQuotationId:quoteRef.id,updatedAt:stamp()});
+   else transaction.set(sequenceRef,{tenantId:tenantId(),value:sequence,latestQuotationId:quoteRef.id,updatedAt:stamp()});
+   transaction.set(quoteRef,savedRecord)
+  });
+  item=savedRecord;recordId=quoteRef.id;db[col]=db[col]||[];db[col].unshift({id:recordId,...item})
+ }
  else{const r=await fb.api.addDoc(fb.api.collection(fb.store,col),{...item,tenantId:tenantId()});recordId=r.id;db[col]=db[col]||[];db[col].unshift({id:r.id,...item})}
  if(tracksHistory){
   const recordIdForHistory=recordId||id,assignedTo=item.assignedTo||previous?.assignedTo;
@@ -421,7 +577,7 @@ async function writeRecord(col,item,id){item={...item,tenantId:tenantId()};const
  if(col==='loans')await syncLeadStatus(item.leadId||previous?.leadId);
  return recordId;
 }
-async function syncCatalogFromInventory(product){const item={name:product.name,category:product.category,brand:product.brand||'',unit:product.unit||'piece',unitRate:num(product.unitRate),gstRate:num(product.gstRate),tenantId:tenantId(),inventoryId:product.id};if(isDemo){const index=db.catalog.findIndex(row=>row.inventoryId===product.id||row.id===product.id);if(index>=0)db.catalog[index]={...db.catalog[index],...item};else db.catalog.push({id:product.id,...item});saveDemo();return}await fb.api.setDoc(fb.api.doc(fb.store,'catalog',product.id),item,{merge:true})}
+async function syncCatalogFromInventory(product){const item={name:product.name,category:product.category,brand:product.brand||'',solarCapacityKw:num(product.solarCapacityKw),panelCapacityWp:num(product.panelCapacityWp),panelClassification:product.panelClassification||'',unit:product.unit||'piece',quantityPerSystem:num(product.quantityPerSystem),priceSlabs:Array.isArray(product.priceSlabs)?product.priceSlabs:[],unitRate:num(product.unitRate),gstRate:num(product.gstRate),tenantId:tenantId(),inventoryId:product.id};if(isDemo){const index=db.catalog.findIndex(row=>row.inventoryId===product.id||row.id===product.id);if(index>=0)db.catalog[index]={...db.catalog[index],...item};else db.catalog.push({id:product.id,...item});saveDemo();return}await fb.api.setDoc(fb.api.doc(fb.store,'catalog',product.id),item,{merge:true})}
 async function upsertUser(profile,id){
  const team=currentPage==='salesTeam'?'sales':'project',roles=superAdmin()?['business_owner','sales_manager','sales_executive','project_manager','project_executive']:teamRoles(team),expected=memberRole(team),existing=db.users.find(x=>x.id===id);
  if(!canManageTeam(team)||!roles.includes(profile.role)||(!businessManager()&&profile.role!==expected)||(!businessManager()&&existing&&existing.role!==expected)||existing&&!roles.includes(existing.role))throw Error('You do not have permission to manage this team member.');
@@ -495,7 +651,7 @@ const visible=rows=>elevated()?rows:rows.filter(r=>r.shared===true||r.assignedTo
 const defaultRecordAssignee=()=>superAdmin()?db.users.find(user=>user.active&&['sales_executive','sales_manager'].includes(user.role))?.id||uid():uid();
 function leadOf(id){return db.leads.find(x=>x.id===id)}function personOf(id){return db.users.find(x=>x.id===id)?.name||'Unassigned'}
 function phoneLink(phone){const number=String(phone||'').trim(),tel=number.replace(/[^\d+]/g,'').replace(/(?!^)\+/g,'');return number&&/\d/.test(tel)?`<a class="phone-link" href="tel:${esc(tel)}" aria-label="Call ${esc(number)}">${esc(number)}</a>`:esc(number||'—')}
-function tag(s){const colors={New:'blue',Contacted:'purple','Followup Scheduled':'blue','Followup Completed':'teal','Followup Negotiation':'amber','Site Survey Scheduled':'blue','Site Survey Completed':'teal','Quotation Draft':'gray','Quotation Sent':'purple','LoanProcess InProgress':'amber','LoanProcess Completed':'teal',Negotiation:'amber',Won:'teal',Lost:'red',Junk:'gray',Accepted:'teal',Sent:'blue',Draft:'gray',Rejected:'red',Revised:'amber',Completed:'teal',Pending:'amber',Received:'teal',Handover:'teal','Material Procurement':'gray','Structure Installation':'amber','Module Installation':'blue','Inverter & Wiring':'purple','Testing & Commissioning':'blue','DISCOM Inspection':'amber','Net Meter Installation':'purple','Subsidy Disbursement':'teal','In Progress':'blue','Open':'amber','Resolved':'teal','Closed':'gray','Low stock':'red','In stock':'teal',Disbursed:'teal',Approved:'teal',Sanctioned:'teal',Active:'teal',Expired:'red'};return `<span class="tag ${colors[s]||'gray'}">${esc(s)}</span>`}
+function tag(s){const colors={New:'blue',Contacted:'purple','Followup Scheduled':'blue','Followup Completed':'teal','Followup Negotiation':'amber','Site Survey Scheduled':'blue','Site Survey Completed':'teal','Quotation Draft':'gray','Quotation Sent':'purple','LoanProcess InProgress':'amber','LoanProcess Completed':'teal',Negotiation:'amber',Won:'teal',Lost:'red',Junk:'gray',Accepted:'teal',Sent:'blue',Viewed:'blue','Pending Approval':'amber',Approved:'teal','Under Negotiation':'amber','Revision Requested':'amber','Advance Pending':'amber','Converted to Project':'teal',Cancelled:'gray',Draft:'gray',Rejected:'red',Revised:'amber',Completed:'teal',Pending:'amber',Received:'teal',Handover:'teal','Material Procurement':'gray','Structure Installation':'amber','Module Installation':'blue','Inverter & Wiring':'purple','Testing & Commissioning':'blue','DISCOM Inspection':'amber','Net Meter Installation':'purple','Subsidy Disbursement':'teal','In Progress':'blue','Open':'amber','Resolved':'teal','Closed':'gray','Low stock':'red','In stock':'teal',Disbursed:'teal',Sanctioned:'teal',Active:'teal',Expired:'red'};return `<span class="tag ${colors[s]||'gray'}">${esc(s)}</span>`}
 function userChip(id){let n=personOf(id);return `<span class="pill-user"><i>${esc(n.slice(0,1))}</i>${esc(n)}</span>`}
 function amountOf(l){return db.quotations.filter(q=>q.leadId===l.id).reduce((m,q)=>Math.max(m,num(q.price)),0)}
 function displayCard(label,value,desc,icon,color){return `<div class="stat-card"><div class="stat-top"><span class="stat-label">${label}</span><span class="stat-icon ${color}">${icon}</span></div><div class="stat-value">${value}</div><div class="stat-desc">${desc}</div></div>`}
@@ -512,12 +668,12 @@ function pageHead(){
  $('#app').classList.remove('dashboard-mode');$('#current-page').textContent=page[0];$('#page-eyebrow').textContent=page[1];$('#page-title').innerHTML=currentPage==='dashboard'?`Good day, <span>${esc((currentUser.name||'Owner').split(' ')[0])}</span> 👋`:esc(page[0]);$('#page-subtitle').textContent=currentPage==='salesTeam'&&canViewTeam('sales')&&!canManageTeam('sales')?'Read-only sales team roster. Contact an authorized manager to update access.':page[2];
  action.classList.remove('hidden');exportB.classList.toggle('hidden',!['dashboard','leads'].includes(currentPage));$('#lead-template-btn').classList.toggle('hidden',currentPage!=='leads');$('#lead-import-btn').classList.toggle('hidden',currentPage!=='leads');
  const captions={dashboard:'+ New Lead',leads:'+ New Lead',followups:'+ Add Follow-up',surveys:'+ New Survey',quotations:'+ New Quotation',installations:'+ New Project',subsidies:'+ Track Subsidy',invoices:'+ New Invoice',payments:'+ Record Payment',loans:'+ Track Loan',inventory:'+ Add Product',afterSales:'+ Add AMC',salesTeam:'+ Add Sales Team Member',projectTeam:'+ Add Project Team Member'};
- action.textContent=captions[currentPage]||'';const teamHasNoPlanSlots=['salesTeam','projectTeam'].includes(currentPage)&&!teamHasAvailableRole(currentPage==='salesTeam'?'sales':'project');action.classList.toggle('hidden',currentPage==='profile'||currentPage==='reports'||(currentPage==='invoices'&&!canManageFinance())||(currentPage==='inventory'&&!canManageInventory())||currentPage==='subscription'||(currentPage==='salesTeam'&&!canManageTeam('sales'))||(currentPage==='projectTeam'&&!canManageTeam('project'))||teamHasNoPlanSlots||!featurePageAllowed(currentPage));$('#nav-leads').textContent=db.leads.length;
+ action.textContent=captions[currentPage]||'';const teamHasNoPlanSlots=['salesTeam','projectTeam'].includes(currentPage)&&!teamHasAvailableRole(currentPage==='salesTeam'?'sales':'project');action.classList.toggle('hidden',currentPage==='profile'||currentPage==='reports'||currentPage==='quotationPreview'||currentPage==='bomTemplates'||(currentPage==='invoices'&&!canManageFinance())||(currentPage==='inventory'&&!canManageInventory())||currentPage==='subscription'||(currentPage==='salesTeam'&&!canManageTeam('sales'))||(currentPage==='projectTeam'&&!canManageTeam('project'))||teamHasNoPlanSlots||!featurePageAllowed(currentPage));$('#nav-leads').textContent=db.leads.length;
  document.querySelectorAll('.nav-item').forEach(button=>{button.classList.toggle('active',button.dataset.page===currentPage);if(button.dataset.page)button.classList.toggle('hidden',!featurePageAllowed(button.dataset.page))});
  const salesTeamVisible=canViewTeam('sales'),projectTeamVisible=canViewTeam('project'),teamManagementVisible=salesTeamVisible||projectTeamVisible;
  $('.nav-caption-bottom').classList.toggle('hidden',!teamManagementVisible);$('#team-link').classList.toggle('hidden',!salesTeamVisible);$('#project-team-link').classList.toggle('hidden',!projectTeamVisible)
 }
-function render(){if(!currentUser)return;if(!featurePageAllowed(currentPage)){const blockedPage=currentPage;currentPage=superAdmin()?'subscription':'dashboard';toast(superAdmin()?'Super Admin access is limited to subscriptions and profile.':blockedPage==='subscription'?`${PAGES[blockedPage][0]} is available only to a Super Admin.`:blockedPage==='salesTeam'||blockedPage==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[blockedPage]?.[0]||'this feature'}.`,true)}pageHead();tableRenderIndex=0;const renderers={dashboard:renderDashboard,leads:()=>leadImportRows?renderLeadImportPreview():renderLeads(),followups:renderFollowups,surveys:()=>renderFeaturePage('surveys'),quotations:renderQuotes,quotationConfig:renderQuotationConfiguration,installations:renderInstallations,subsidies:()=>renderFeaturePage('subsidies'),invoices:renderInvoices,payments:renderPayments,loans:()=>renderFeaturePage('loans'),inventory:()=>renderFeaturePage('inventory'),reports:renderReports,afterSales:()=>renderFeaturePage('afterSales'),salesTeam:()=>renderTeam('sales'),projectTeam:()=>renderTeam('project'),profile:renderProfile,subscription:()=>superAdmin()?renderGlobalSubscriptions():renderSubscription()};let markup=renderers[currentPage]();if(currentPage==='subscription'&&!superAdmin()){markup=markup.replace('<h3>Solar Company Name —',`<h3>${esc(companyName())} —`);if(businessManager())markup=markup.replace(/<li>Create the owner's <code>users\/\{uid\}<\/code>[\s\S]*?<\/li>/,'<li>Create the initial owner profile in Firebase Console, then run the documented tenant data migration before deploying Firestore rules.</li>')}$('#page-content').innerHTML=markup;bindFilters()}
+function render(){if(!currentUser)return;if(!featurePageAllowed(currentPage)){const blockedPage=currentPage;currentPage=superAdmin()?'subscription':'dashboard';toast(superAdmin()?'Super Admin access is limited to subscriptions and profile.':blockedPage==='subscription'?`${PAGES[blockedPage][0]} is available only to a Super Admin.`:blockedPage==='salesTeam'||blockedPage==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[blockedPage]?.[0]||'this feature'}.`,true)}pageHead();tableRenderIndex=0;const renderers={dashboard:renderDashboard,leads:()=>leadImportRows?renderLeadImportPreview():renderLeads(),followups:renderFollowups,surveys:()=>renderFeaturePage('surveys'),quotations:renderQuotes,quotationPreview:renderQuotationPreview,bomTemplates:renderBomTemplatesPage,quotationConfig:renderQuotationConfiguration,installations:renderInstallations,subsidies:()=>renderFeaturePage('subsidies'),invoices:renderInvoices,payments:renderPayments,loans:()=>renderFeaturePage('loans'),inventory:()=>renderFeaturePage('inventory'),reports:renderReports,afterSales:()=>renderFeaturePage('afterSales'),salesTeam:()=>renderTeam('sales'),projectTeam:()=>renderTeam('project'),profile:renderProfile,subscription:()=>superAdmin()?renderGlobalSubscriptions():renderSubscription()};let markup=renderers[currentPage]();if(currentPage==='subscription'&&!superAdmin()){markup=markup.replace('<h3>Solar Company Name —',`<h3>${esc(companyName())} —`);if(businessManager())markup=markup.replace(/<li>Create the owner's <code>users\/\{uid\}<\/code>[\s\S]*?<\/li>/,'<li>Create the initial owner profile in Firebase Console, then run the documented tenant data migration before deploying Firestore rules.</li>')}$('#page-content').innerHTML=markup;bindFilters()}
 
 function renderDashboard(){
  const leads=visible(db.leads),followups=visible(db.followups),quotes=visible(db.quotations),won=leads.filter(l=>l.stage==='Won');
@@ -562,7 +718,7 @@ function renderDashboard(){
  <div class="dash-grid dashboard-secondary-grid"><div class="panel"><div class="panel-head"><div><div class="panel-title">Recent leads</div><div class="panel-subtitle">Your newest solar opportunities</div></div><button class="text-link" data-page-go="leads">All leads →</button></div>${table(['Customer','Capacity','Status','Owner','Action'],latest.map(lead=>`<tr><td><strong>${esc(lead.customerName)}</strong><small>${esc(lead.city||'—')} · ${esc(lead.category)}</small></td><td>${fmtKw(lead.capacityKw)}</td><td>${tag(lead.stage)}</td><td>${userChip(lead.assignedTo)}</td><td><button class="cell-action" data-act="edit-lead" data-id="${esc(lead.id)}">View →</button></td></tr>`).join(''))}</div></div>`
 }
 function filterBar(placeholder,options,filterLabel='All statuses'){return `<div class="filters"><label class="searchbox"><input id="filter-search" placeholder="${placeholder}" value="${esc(searchText)}"></label><select id="filter-status" class="select"><option value="">${filterLabel}</option>${options.map(x=>`<option value="${esc(x)}" ${selectedFilter===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>`}
-function matching(rows,selector){let text=searchText.toLowerCase();return rows.filter(r=>!selectedFilter||r.status===selectedFilter||r.stage===selectedFilter).filter(r=>!text||selector(r).toLowerCase().includes(text))}
+function matching(rows,selector){let text=searchText.toLowerCase();return rows.filter(r=>!selectedFilter||(currentPage==='quotations'?normalizeQuotationStatus(r.status):r.status)===selectedFilter||r.displayStatus===selectedFilter||r.stage===selectedFilter).filter(r=>!text||selector(r).toLowerCase().includes(text))}
 function renderLeads(){let rows=matching(visible(db.leads),l=>[l.customerName,l.phone,l.city,l.category,personOf(l.assignedTo)].join(' ')).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));return `<div class="panel"><div class="table-top"><div><div class="panel-title">Customer enquiries <span class="muted-small">(${rows.length})</span></div><div class="panel-subtitle">All residential, commercial and industrial opportunities</div></div>${filterBar('Search customer, phone, city...',STAGES)}</div>${table(['Customer','Solar need','Salesperson','Lead source','Next follow-up','Status','Action'],rows.map(l=>`<tr><td><strong>${esc(l.customerName)}</strong><small>${phoneLink(l.phone)}</small><small>${esc(l.city||'—')}</small></td><td><strong>${fmtKw(l.capacityKw)}</strong><small>${esc(l.category)}</small></td><td>${userChip(l.assignedTo)}</td><td>${esc(l.source||'—')}</td><td>${dateLabel(l.nextFollowUp)}</td><td>${tag(l.stage)}</td><td><button class="cell-action" data-act="edit-lead" data-id="${esc(l.id)}">Edit →</button></td></tr>`).join(''))}</div>`}
 const leadTemplateHeaders=['Customer / company name','Mobile number','City / district','Project category','Expected solar capacity (kWp)','Monthly EB bill (₹)','Lead source','Sales stage','Next follow-up (YYYY-MM-DD)','Customer requirement / remarks'];
 const importHeaderFields={'customer company name':'customerName','customer name':'customerName','customername':'customerName','mobile number':'phone','mobile':'phone','phone':'phone','city district':'city','city':'city','project category':'category','category':'category','expected solar capacity kwp':'capacityKw','capacity kwp':'capacityKw','capacitykw':'capacityKw','monthly eb bill':'monthlyBill','monthly bill':'monthlyBill','monthlybill':'monthlyBill','lead source':'source','source':'source','sales stage':'stage','stage':'stage','next follow up yyyy mm dd':'nextFollowUp','next follow up':'nextFollowUp','nextfollowup':'nextFollowUp','customer requirement remarks':'notes','remarks':'notes','notes':'notes'};
@@ -668,6 +824,31 @@ function quotationLogoDataUrl(logo){return typeof logo==='string'&&logo.length<=
 function quotationLogoData(){const logo=db.workspace?.quotationLogo;return quotationLogoDataUrl(logo)?logo:''}
 function canUploadQuotationLogo(){return businessManager()&&!superAdmin()}
 async function saveQuotationLogo(logo){if(!canUploadQuotationLogo())throw Error('Only the Business Owner can manage quotation branding.');if(logo&&!quotationLogoDataUrl(logo))throw Error('Choose a valid PNG, JPEG or WebP logo.');const updatedAt=stamp();if(isDemo){const previous=db.workspace;db.workspace={...db.workspace,quotationLogo:logo,updatedAt};try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(error){db.workspace=previous;console.warn('Demo browser storage unavailable',error);throw Error('The quotation logo could not be saved in this browser. Check storage availability and try again.')}}else{if(!tenantId())throw Error('Select a company workspace before changing its logo.');await fb.api.updateDoc(fb.api.doc(fb.store,'workspaces',tenantId()),{quotationLogo:logo,updatedAt});db.workspace={...db.workspace,quotationLogo:logo,updatedAt}}render();toast(logo?'Quotation logo saved.':'Quotation logo removed.')}
+function canManageCompanyProfile(){return businessManager()&&!superAdmin()}
+async function saveCompanyProfile(){
+ if(!canManageCompanyProfile())throw Error('Only the Business Owner can manage the company profile.');
+ const value=name=>String($('#page-content [name="'+name+'"]')?.value||'').trim();
+ const name=value('companyName'),companyProfile={address:value('companyAddress'),phone:value('companyPhone'),email:value('companyEmail'),gstin:value('companyGstin'),authorizedSignatory:value('companySignatory')},quotationDefaults={scopeInclusions:value('scopeInclusions'),termsAndConditions:value('companyTerms')};
+ if(!name)throw Error('Enter the company name.');
+ if(name.length>120||companyProfile.address.length>500||companyProfile.phone.length>40||companyProfile.email.length>160||companyProfile.gstin.length>30||companyProfile.authorizedSignatory.length>120)throw Error('One or more company profile fields exceed their maximum length.');
+ if(quotationDefaults.scopeInclusions.length>10000||quotationDefaults.termsAndConditions.length>10000)throw Error('Scope and terms must each be 10,000 characters or fewer.');
+ if(companyProfile.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(companyProfile.email))throw Error('Enter a valid company email address.');
+ const updatedAt=stamp(),changes={name,companyProfile,quotationDefaults,updatedAt},previous=db.workspace;
+ if(isDemo){
+  db.workspace={...db.workspace,...changes};
+  try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}
+  catch(error){db.workspace=previous;console.warn('Demo browser storage unavailable',error);throw Error('The company profile could not be saved in this browser. Check storage availability and try again.')}
+ }else{
+  if(!tenantId())throw Error('Select a company workspace before changing its profile.');
+  const batch=fb.api.writeBatch(fb.store);
+  batch.update(fb.api.doc(fb.store,'workspaces',tenantId()),changes);
+  batch.update(fb.api.doc(fb.store,'tenantDirectory',tenantId()),{name,updatedAt});
+  await batch.commit();
+  db.workspace={...db.workspace,...changes};
+  db.workspaces=db.workspaces.map(workspace=>workspace.id===tenantId()?{...workspace,...changes}:workspace);
+ }
+ $('#company-name').textContent=companyName();render();toast('Company profile and quotation defaults saved.')
+}
 async function uploadQuotationLogo(file){if(!canUploadQuotationLogo())throw Error('Only the Business Owner can manage quotation branding.');if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Choose a PNG, JPEG or WebP image.');if(file.size>180*1024)throw Error('The logo must be 180 KB or smaller.');const image=await createImageBitmap(file);const validDimensions=image.width<=4096&&image.height<=4096&&image.width*image.height<=16000000;image.close();if(!validDimensions)throw Error('The logo image must be no larger than 4096 × 4096 pixels.');const logo=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.addEventListener('load',()=>typeof reader.result==='string'?resolve(reader.result):reject(Error('Could not read the logo file.')));reader.addEventListener('error',()=>reject(reader.error||Error('Could not read the logo file.')));reader.readAsDataURL(file)});if(!quotationLogoDataUrl(logo))throw Error('The selected file is not a supported image.');await saveQuotationLogo(logo)}
 function renderQuotationBranding(){const logo=quotationLogoData(),canUpload=canUploadQuotationLogo();if(!logo&&!canUpload)return '';return `<div class="panel quote-branding-panel"><div class="quote-branding-preview">${logo?`<img src="${logo}" alt="${esc(companyName())} logo">`:'<span>No logo uploaded</span>'}</div><div class="quote-branding-copy"><h2>Quotation branding</h2><p>Upload your company logo to display it on every printed quotation.</p>${canUpload?`<label class="btn subtle quote-logo-upload">Upload logo<input type="file" data-quotation-logo-file accept="image/png,image/jpeg,image/webp"></label><small>PNG, JPEG or WebP · up to 180 KB</small>${logo?'<button class="cell-action" type="button" data-remove-quotation-logo>Remove logo</button>':''}`:'<small>Only the Business Owner can change this logo.</small>'}</div></div>`}
 function renderSolarKitsPanel(){
@@ -741,8 +922,12 @@ function materialPricingUnit(basis){
   unit:'item'
  })[basis]||'item';
 }
+function quotationMaterialUnit(material){
+ return material.materialCategory==='Solar PV Module'?'panel':material.uom||'unit'
+}
 function bindMaterialPricingFields(root){
  const category=root.querySelector('[name="materialCategory"]'),basis=root.querySelector('[name="pricingBasis"]');
+ const quotationPrice=root.querySelector('[name="quotationUnitPrice"]'),unitControl=root.querySelector('[name="uom"]');
  if(!category||!basis)return;
  if(!root.querySelector('[name="materialCode"]')?.value&&category.value){
   const options=materialPricingBasisOptions(category.value);
@@ -750,6 +935,7 @@ function bindMaterialPricingFields(root){
   basis.value=defaultMaterialPricingBasis(category.value)
  }
  const update=()=>{
+  if(quotationPrice)quotationPrice.closest('label').firstChild.textContent=`New generator price per ${category.value==='Solar PV Module'?'panel':unitControl?.value||'unit'} (₹)`;
   const selectedBasis=basis.value||'unit';
   const dimensions={
    capacityKwp:selectedBasis==='solar-capacity-kwp',
@@ -764,23 +950,23 @@ function bindMaterialPricingFields(root){
   }
   const price=root.querySelector('[name="customerUnitPrice"]');
   if(price)price.closest('label').firstChild.textContent=selectedBasis==='inverter-capacity-kwh'
-   ?`Selling rate (₹ per kWh${root.querySelector('[name="capacityKwh"]')?.value?` for ${root.querySelector('[name="capacityKwh"]').value} kWh inverter`:''})`
-   :`Default selling rate (₹ per ${materialPricingUnit(selectedBasis)})`;
+   ?`Legacy selling rate (₹ per kWh${root.querySelector('[name="capacityKwh"]')?.value?` for ${root.querySelector('[name="capacityKwh"]').value} kWh inverter`:''})`
+   :`Legacy selling rate (₹ per ${materialPricingUnit(selectedBasis)})`;
   root.querySelectorAll('[data-price-slab-unit]').forEach(element=>{element.textContent=`Unit selling rate (₹ per ${materialPricingUnit(selectedBasis)})`});
   const quantityPricing=root.querySelector('[data-material-quantity-pricing]');
   if(quantityPricing)quantityPricing.classList.toggle('hidden',selectedBasis==='inverter-capacity-kwh');
   const help=root.querySelector('[data-material-pricing-help]');
   if(help)help.textContent=selectedBasis==='cable-length-m'
-   ?'Set a per-metre rate; cable BOM quantities are lengths in metres.'
+   ?'Legacy package pricing only. Set a per-metre rate; cable BOM quantities are lengths in metres.'
    :selectedBasis==='earthing-node'
-    ?'Set a per-node rate; earthing BOM quantities are node counts.'
+    ?'Legacy package pricing only. Set a per-node rate; earthing BOM quantities are node counts.'
     :selectedBasis==='mounting-height-pair'
-     ?'This structure rate applies only to the entered north/south height pair and must match the selected structure.'
+     ?'Legacy package pricing only. This structure rate applies only to the entered north/south height pair and must match the selected structure.'
      :selectedBasis==='solar-capacity-kwp'
-      ?'Set the panel capacity in kWp per item and a rate per kWp.'
+      ?'Legacy package pricing only. Set the panel capacity in kWp per item and a rate per kWp.'
       :selectedBasis==='inverter-capacity-kwh'
-       ?'Set one rate per kWh for this exact inverter capacity. The rate is multiplied by the configured kWh; min/max quantity tiers do not apply.'
-       :'Quantity-based BOM pricing uses the saved per-item rate.';
+       ?'Legacy package pricing only. Set one rate per kWh for this exact inverter capacity. The rate is multiplied by the configured kWh; min/max quantity tiers do not apply.'
+       :'Legacy package pricing only. Quantity-based BOM pricing uses the saved per-item rate.';
  };
  category.addEventListener('change',()=>{
   const options=materialPricingBasisOptions(category.value);
@@ -789,24 +975,46 @@ function bindMaterialPricingFields(root){
   update()
  });
  basis.addEventListener('change',update);
+ unitControl?.addEventListener('input',update);
+ unitControl?.addEventListener('change',update);
  root.querySelector('[name="capacityKwh"]')?.addEventListener('input',update);
  update()
 }
 function materialPriceSlabsEditor(record){
  const slabs=Array.isArray(record.customerPriceSlabs)?record.customerPriceSlabs:[];
- return `<div class="full" data-material-quantity-pricing><div class="panel-title">Quantity-based pricing</div><div class="panel-subtitle">A matching BOM quantity tier replaces the default selling rate for the selected price basis.</div><input type="hidden" name="customerPriceSlabs" value="${esc(JSON.stringify(slabs))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Minimum quantity</th><th>Maximum quantity</th><th data-price-slab-unit>Unit selling rate (₹)</th><th></th></tr></thead><tbody data-price-slab-rows></tbody></table></div><button class="btn subtle" type="button" data-add-price-slab>+ Add price slab</button></div>`;
+ return `<div class="full" data-material-quantity-pricing><div class="panel-title">Legacy quantity-based pricing</div><div class="panel-subtitle">Legacy package pricing only. A matching BOM quantity tier replaces the legacy default selling rate for the selected price basis.</div><input type="hidden" name="customerPriceSlabs" value="${esc(JSON.stringify(slabs))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Minimum quantity</th><th>Maximum quantity</th><th data-price-slab-unit>Unit selling rate (₹)</th><th></th></tr></thead><tbody data-price-slab-rows></tbody></table></div><button class="btn subtle" type="button" data-add-price-slab>+ Add price slab</button></div>`;
+}
+function inventoryPriceSlabsEditor(product){
+ const slabs=Array.isArray(product.priceSlabs)?product.priceSlabs:[];
+ return `<div class="full" data-inventory-price-slabs><div class="panel-title">Price slabs (panels / mounting structures)</div><div class="panel-subtitle">Set quantity ranges and a price per kW. Leave empty when this product has no slab pricing.</div><input type="hidden" name="priceSlabs" value="${esc(JSON.stringify(slabs))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Minimum quantity</th><th>Maximum quantity</th><th>Price per kW (₹)</th><th></th></tr></thead><tbody data-inventory-price-slab-rows></tbody></table></div><button class="btn subtle" type="button" data-add-inventory-price-slab>+ Add price slab</button></div>`;
+}
+function inventoryPriceSlabRows(slabs){
+ return slabs.map((slab,index)=>`<tr><td><input type="number" min="0.01" step="any" data-inventory-price-slab-index="${index}" data-inventory-price-slab-field="minimumQuantity" aria-label="Minimum quantity for slab ${index+1}" value="${esc(slab.minimumQuantity??'')}"></td><td><input type="number" min="0.01" step="any" data-inventory-price-slab-index="${index}" data-inventory-price-slab-field="maximumQuantity" aria-label="Maximum quantity for slab ${index+1}" value="${esc(slab.maximumQuantity??'')}"></td><td><input type="number" min="0.01" step="0.01" data-inventory-price-slab-index="${index}" data-inventory-price-slab-field="pricePerKw" aria-label="Price per kW for slab ${index+1}" value="${esc(slab.pricePerKw??'')}"></td><td><button class="cell-action" type="button" data-remove-inventory-price-slab="${index}" aria-label="Remove slab ${index+1}">Remove</button></td></tr>`).join('');
+}
+function bindInventoryPriceSlabEditor(root,initialSlabs){
+ const slabs=initialSlabs.map(slab=>({...slab})),list=root.querySelector('[data-inventory-price-slab-rows]'),field=root.querySelector('[name="priceSlabs"]');
+ if(!list||!field)return;
+ const render=()=>{field.value=JSON.stringify(slabs);list.innerHTML=inventoryPriceSlabRows(slabs)};
+ list.addEventListener('input',event=>{const control=event.target.closest('[data-inventory-price-slab-field]');if(!control)return;slabs[Number(control.dataset.inventoryPriceSlabIndex)][control.dataset.inventoryPriceSlabField]=control.value;field.value=JSON.stringify(slabs)});
+ list.addEventListener('click',event=>{const button=event.target.closest('[data-remove-inventory-price-slab]');if(!button)return;slabs.splice(Number(button.dataset.removeInventoryPriceSlab),1);render()});
+ root.querySelector('[data-add-inventory-price-slab]').addEventListener('click',()=>{slabs.push({minimumQuantity:'',maximumQuantity:'',pricePerKw:''});render()});
+ render()
 }
 function materialPriceSlabRows(slabs){
  return slabs.map((slab,index)=>`<tr><td><input type="number" min="0.01" step="any" data-price-slab-index="${index}" data-price-slab-field="minimumQuantity" aria-label="Minimum quantity for price slab ${index+1}" value="${esc(slab.minimumQuantity??'')}"></td><td><input type="number" min="0.01" step="any" data-price-slab-index="${index}" data-price-slab-field="maximumQuantity" aria-label="Maximum quantity for price slab ${index+1}" value="${esc(slab.maximumQuantity??'')}"></td><td><input type="number" min="0" step="0.01" data-price-slab-index="${index}" data-price-slab-field="unitPrice" aria-label="Unit selling price for slab ${index+1}" value="${esc(slab.unitPrice??'')}"></td><td><button class="cell-action" type="button" data-remove-price-slab="${index}" aria-label="Remove price slab ${index+1}">Remove</button></td></tr>`).join('')
 }
-function bomTemplateItemRows(items,materials){
- return items.map((item,index)=>`<tr data-bom-template-index="${index}"><td><select data-bom-template-field="materialId" aria-label="Material for BOM item ${index+1}"><option value="">Select material</option>${materials.map(material=>`<option value="${esc(material.id)}" ${item.materialId===material.id?'selected':''}>${esc(material.description)}${material.make?` · ${esc(material.make)}`:''}</option>`).join('')}</select></td><td><select data-bom-template-field="quantityMode" aria-label="Quantity method for BOM item ${index+1}"><option value="Fixed" ${item.quantityMode==='Fixed'?'selected':''}>Fixed</option><option value="Formula" ${item.quantityMode==='Formula'?'selected':''}>Formula</option><option value="Design" ${item.quantityMode==='Design'?'selected':''}>As per design</option></select></td><td><input type="number" min="0.01" step="any" data-bom-template-field="quantity" aria-label="Quantity for BOM item ${index+1}" value="${esc(item.quantity??'')}" ${item.quantityMode==='Formula'||item.quantityMode==='Design'?'disabled':''}>${item.quantityMode==='Formula'?`<select data-bom-template-field="formula" aria-label="Quantity formula for BOM item ${index+1}">${['Panel Quantity','Actual Solar Capacity','Inverter Quantity','Battery Quantity'].map(formula=>`<option value="${formula}" ${item.formula===formula?'selected':''}>${formula}</option>`).join('')}</select>`:''}</td><td><select data-bom-template-field="mandatory" aria-label="Requirement for BOM item ${index+1}"><option value="true" ${item.mandatory!==false?'selected':''}>Required</option><option value="false" ${item.mandatory===false?'selected':''}>Optional</option></select></td><td><button class="cell-action" type="button" data-remove-bom-template-item="${index}" aria-label="Remove BOM item ${index+1}">Remove</button></td></tr>`).join('')
+function bomTemplateItemRows(items,products){
+ return items.map((item,index)=>{
+  const product=products.find(record=>record.id===item.productId);
+  const productOptions=products.map(record=>`<option value="${esc(record.id)}" ${item.productId===record.id?'selected':''}>${esc(record.name)}${record.brand?` · ${esc(record.brand)}`:''} · ${esc(record.unit||'unit')} · ${money(record.unitRate)}</option>`).join('');
+  return `<tr data-bom-template-index="${index}"><td><select data-bom-template-field="productId" aria-label="Inventory product for BOM item ${index+1}"><option value="">Select inventory product</option>${productOptions}</select>${product?`<small>${esc(product.category||'Product')}</small>`:''}</td><td><select data-bom-template-field="quantityMode" aria-label="Quantity method for BOM item ${index+1}"><option value="Fixed" ${item.quantityMode!=='Formula'?'selected':''}>Fixed</option><option value="Formula" ${item.quantityMode==='Formula'?'selected':''}>Formula</option></select></td><td><input type="number" min="0.01" step="any" data-bom-template-field="quantity" aria-label="Quantity for BOM item ${index+1}" value="${esc(item.quantity??'')}" ${item.quantityMode==='Formula'?'disabled':''}>${item.quantityMode==='Formula'?`<select data-bom-template-field="formula" aria-label="Quantity formula for BOM item ${index+1}">${['Panel Quantity','Actual Solar Capacity','Inverter Quantity','Battery Quantity'].map(formula=>`<option value="${formula}" ${item.formula===formula?'selected':''}>${formula}</option>`).join('')}</select>`:''}</td><td><select data-bom-template-field="mandatory" aria-label="Requirement for BOM item ${index+1}"><option value="true" ${item.mandatory!==false?'selected':''}>Required</option><option value="false" ${item.mandatory===false?'selected':''}>Optional</option></select></td><td><button class="cell-action" type="button" data-remove-bom-template-item="${index}" aria-label="Remove BOM item ${index+1}">Remove</button></td></tr>`
+ }).join('')
 }
 function bomTemplateItemsEditor(sourceItems){
  const items=Array.isArray(sourceItems)?sourceItems:[];
- const materials=activeQuotationConfigurations('materialMaster');
- const rows=bomTemplateItemRows(items,materials);
- return `<div class="full"><div class="panel-title">Bill of Materials</div><div class="panel-subtitle">Choose reusable material records and set fixed, formula-based, or design quantities.</div><input type="hidden" name="items" value="${esc(JSON.stringify(items))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Material / service</th><th>Quantity method</th><th>Quantity / formula</th><th>Requirement</th><th></th></tr></thead><tbody data-bom-template-rows>${rows}</tbody></table></div>${materials.length?'':'<p class="muted-small">Add active records to Material Master before building a BOM.</p>'}<button class="btn subtle" type="button" data-add-bom-template-item ${materials.length?'':'disabled'}>+ Add item</button></div>`;
+ const products=(db.inventory||[]).filter(product=>product.id&&product.name&&product.status!=='Inactive');
+ const rows=bomTemplateItemRows(items,products);
+ return `<div class="full"><div class="panel-title">Inventory products</div><div class="panel-subtitle">Choose products from Inventory. Product name, unit, and rate are read from the inventory record; set a fixed or system-based quantity.</div><input type="hidden" name="items" value="${esc(JSON.stringify(items))}"><div class="table-scroll"><table class="table quotation-inline-table"><thead><tr><th>Product</th><th>Quantity method</th><th>Quantity / formula</th><th>Requirement</th><th></th></tr></thead><tbody data-bom-template-rows>${rows}</tbody></table></div>${products.length?'':'<p class="muted-small">Add products to Inventory before building a BOM.</p>'}<button class="btn subtle" type="button" data-add-bom-template-item ${products.length?'':'disabled'}>+ Add product</button></div>`;
 }
 function bindMaterialPriceSlabEditor(root,initialSlabs){
  const slabs=initialSlabs.map(slab=>({...slab})),list=root.querySelector('[data-price-slab-rows]'),field=root.querySelector('[name="customerPriceSlabs"]');
@@ -818,14 +1026,14 @@ function bindMaterialPriceSlabEditor(root,initialSlabs){
  render()
 }
 function bindBomTemplateItemsEditor(root,initialItems){
- const items=initialItems.map((item,index)=>({...item,id:item.id||`BOM-${Date.now().toString(36)}-${index+1}`,displayOrder:num(item.displayOrder)||index+1,quantityMode:item.quantityMode||(item.quantity==='As per Design'?'Design':'Fixed'),mandatory:item.mandatory!==false})),list=root.querySelector('[data-bom-template-rows]'),field=root.querySelector('[name="items"]');
+ const items=initialItems.map((item,index)=>({...item,id:item.id||`BOM-${Date.now().toString(36)}-${index+1}`,displayOrder:num(item.displayOrder)||index+1,quantityMode:item.quantityMode==='Formula'?'Formula':'Fixed',mandatory:item.mandatory!==false})),list=root.querySelector('[data-bom-template-rows]'),field=root.querySelector('[name="items"]');
  if(!list||!field)return;
- const materials=activeQuotationConfigurations('materialMaster'),render=()=>{field.value=JSON.stringify(items);list.innerHTML=bomTemplateItemRows(items,materials)};
- const update=(control)=>{const index=Number(control.closest('[data-bom-template-index]').dataset.bomTemplateIndex),name=control.dataset.bomTemplateField,item=items[index];if(name==='mandatory')item[name]=control.value==='true';else if(name==='quantity')item[name]=control.value===''?'':num(control.value);else item[name]=control.value};
+ const products=(db.inventory||[]).filter(product=>product.id&&product.name&&product.status!=='Inactive'),render=()=>{field.value=JSON.stringify(items);list.innerHTML=bomTemplateItemRows(items,products)};
+ const update=(control)=>{const index=Number(control.closest('[data-bom-template-index]').dataset.bomTemplateIndex),name=control.dataset.bomTemplateField,item=items[index];if(name==='mandatory')item[name]=control.value==='true';else if(name==='quantity')item[name]=control.value===''?'':num(control.value);else if(name==='productId'){item.productId=control.value;const product=products.find(record=>record.id===control.value);item.quantity=num(product?.quantityPerSystem)>0?num(product.quantityPerSystem):1}else item[name]=control.value};
  list.addEventListener('input',event=>{const control=event.target.closest('[data-bom-template-field]');if(!control)return;update(control);field.value=JSON.stringify(items)});
- list.addEventListener('change',event=>{const control=event.target.closest('[data-bom-template-field]');if(!control)return;update(control);if(['materialId','quantityMode'].includes(control.dataset.bomTemplateField))render();else field.value=JSON.stringify(items)});
+ list.addEventListener('change',event=>{const control=event.target.closest('[data-bom-template-field]');if(!control)return;update(control);if(['productId','quantityMode'].includes(control.dataset.bomTemplateField))render();else field.value=JSON.stringify(items)});
  list.addEventListener('click',event=>{const button=event.target.closest('[data-remove-bom-template-item]');if(!button)return;items.splice(Number(button.dataset.removeBomTemplateItem),1);render()});
- root.querySelector('[data-add-bom-template-item]').addEventListener('click',()=>{items.push({id:`BOM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,materialId:'',quantityMode:'Fixed',quantity:1,mandatory:true,displayOrder:items.length+1});render()});
+ root.querySelector('[data-add-bom-template-item]').addEventListener('click',()=>{items.push({id:`BOM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,productId:'',quantityMode:'Fixed',quantity:1,mandatory:true,displayOrder:items.length+1});render()});
  render()
 }
 function renderQuotationConfiguration(){
@@ -837,18 +1045,47 @@ function renderQuotationConfiguration(){
   const module=QUOTATION_CONFIG_MODULES.find(item=>item.collection===collection),records=matching(db[collection]||[],item=>module.columns.map(field=>item[field]??'').join(' ')),canManage=canManageQuotationConfig(collection),currentPackages=collection==='solarPackages'?new Map(activeSolarPackages().map(item=>[item.id,item])):null;
   const addLabel=collection==='solarPackages'?'package':module.title.replace(/s$/,'');
   const actions=canManage?`<button class="btn subtle" type="button" data-new-quotation-config="${collection}">+ Add ${esc(addLabel)}</button>${collection==='customerPriceBooks'?'<button class="btn subtle" type="button" data-export-pricebook>Export CSV</button><button class="btn subtle" type="button" data-pricebook-bulk>Bulk update</button><label class="btn subtle quote-logo-upload">Import CSV<input type="file" data-import-pricebook accept=".csv,text/csv"></label>':''}${collection==='solarPackages'?'<button class="btn subtle" type="button" data-export-solar-packages>Export CSV</button><label class="btn subtle quote-logo-upload">Import CSV<input type="file" data-import-solar-packages accept=".csv,text/csv"></label>':''}`:'<span class="muted-small">Read only · configuration changes are restricted by role</span>';
-  const headers=[...module.columns.map(field=>collection==='materialMaster'&&field==='customerUnitPrice'?'Selling rate / basis':field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase())),'Action'];
-  const body=records.map(record=>`<tr>${module.columns.map(field=>`<td>${field==='status'?tag(record[field]||'Draft'):field==='customerUnitPrice'&&collection==='materialMaster'?`${money(record[field])} / ${esc(materialPricingUnit(record.pricingBasis||'unit'))}`:field==='customerSellingPrice'?collection==='solarPackages'&&record.pricingMethod===SOLAR_PACKAGE_PRICING_METHODS[0]?(currentPackages.has(record.id)?money(currentPackages.get(record.id).customerSellingPrice):'—'):money(record[field]):esc(Array.isArray(record[field])?record[field].length+' configured':record[field]??'—')}</td>`).join('')}<td>${canManage?`${['bomTemplates','solarPackages'].includes(collection)?`<button class="cell-action" data-clone-quotation-config="${collection}" data-id="${esc(record.id)}">Duplicate</button>`:''}<button class="cell-action" data-edit-quotation-config="${collection}" data-id="${esc(record.id)}">Update</button>`:'Read only'}</td></tr>`).join('');
+  const headers=[...module.columns.map(field=>collection==='materialMaster'&&field==='quotationUnitPrice'?'New generator price / unit':collection==='materialMaster'&&field==='customerUnitPrice'?'Legacy rate / basis':field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase())),'Action'];
+  const body=records.map(record=>`<tr>${module.columns.map(field=>`<td>${field==='status'?tag(record[field]||'Draft'):field==='quotationUnitPrice'&&collection==='materialMaster'?num(record[field])>0?`${money(record[field])} / ${esc(quotationMaterialUnit(record))}`:'Not configured':field==='customerUnitPrice'&&collection==='materialMaster'?`${money(record[field])} / ${esc(materialPricingUnit(record.pricingBasis||'unit'))}`:field==='customerSellingPrice'?collection==='solarPackages'&&record.pricingMethod===SOLAR_PACKAGE_PRICING_METHODS[0]?(currentPackages.has(record.id)?money(currentPackages.get(record.id).customerSellingPrice):'—'):money(record[field]):esc(Array.isArray(record[field])?record[field].length+' configured':record[field]??'—')}</td>`).join('')}<td>${canManage?`${['bomTemplates','solarPackages'].includes(collection)?`<button class="cell-action" data-clone-quotation-config="${collection}" data-id="${esc(record.id)}">Duplicate</button>`:''}<button class="cell-action" data-edit-quotation-config="${collection}" data-id="${esc(record.id)}">Update</button>`:'Read only'}</td></tr>`).join('');
   return `<section class="panel"><div class="table-top"><div><div class="panel-title">${esc(module.title)} <span class="muted-small">(${records.length})</span></div><div class="panel-subtitle">${collection==='solarPackages'?'Each package links its capacity, materials, scope, customer price and GST for one-step quotation selection.':'Active records are available to quotation creation; draft and inactive entries are not used.'}</div></div><div class="head-actions">${actions}</div></div>${table(headers,body)}</section>`;
  };
  let content='';
- if(group.id==='materialMaster')content=`<div class="info-note">Manage equipment and installation services in one catalogue. Set panel rates per kWp, inverter rates per kWh, structure rates for a north/south height pair, cable rates per metre, and earthing rates per node. BOM quantities apply these rates to automatic package pricing. The supplied PDFs list package totals, not component unit prices; enter approved rates before using automatic BOM pricing.</div>${renderModule('materialCategories')}${renderModule('materialMaster')}`;
+ if(group.id==='materialMaster')content=`<div class="info-note">Manage equipment and installation services in one catalogue. Set the new generator's price per panel for PV modules and per material unit for every other item. These rates are independent of legacy package prices and price bases; enter approved rates before creating a preview quotation.</div>${renderModule('materialCategories')}${renderModule('materialMaster')}`;
  else if(group.id==='systemConfigurations')content=`<div class="info-note">Configure system type, nominal inverter capacity, panel wattage/count, actual DC capacity, phase and battery mapping independently. Panel-count examples are defaults only; verify inverter, string and grid compatibility before approval.</div>${renderModule('systemConfigurations')}`;
  else if(group.id==='structureConfigurations')content=`<div class="info-note">Configure structure scope and north/south heights. Reference dimensions (standard 4/2.5 ft; high-raised 8.5/7 ft) are illustrative only and do not replace site survey or engineering approval.</div>${renderModule('structureConfigurations')}`;
- else if(group.id==='bomTemplates')content=`<div class="info-note">Build reusable BOMs with tenant-managed materials, quantity rules and compatibility. Required protection equipment and cable sizing must be resolved by engineering; do not assume they are included.</div>${renderModule('bomTemplates')}`;
+ else if(group.id==='bomTemplates')content=`<div class="info-note">Build reusable BOMs from Inventory products and set fixed or system-based quantities. Product names, units and rates come from Inventory. Confirm protection equipment and cable sizing with engineering before quoting.</div>${renderModule('bomTemplates')}`;
  else if(group.id==='solarPackages')content=`<div class="info-note">Create packages with a reusable Bill of Materials. Choose automatic pricing from BOM selling rates or set a fixed customer price; existing packages without a pricing method remain fixed-price.</div>${renderModule('solarPackages')}${renderModule('kitCategories')}${renderModule('customerPriceBooks')}${renderSolarKitsPanel()}${renderModule('optionalUpgrades')}`;
  else content=`<div class="info-note">Configure GST, subsidy eligibility, payment milestones, quotation validity and customer-facing terms. Confirm statutory and scheme requirements before activating settings.</div>${group.modules.map(renderModule).join('')}`;
  return `<div class="panel"><div class="panel-title">Quotation configuration</div><div class="panel-subtitle">Set up materials, package pricing and commercial defaults, then create a customer quotation. Configuration changes are tenant-specific and included in quotation audit history.</div><div class="config-tabs">${tabs}<button class="btn primary" type="button" data-start-quotation>04 Create Quotation →</button></div></div>${content}`;
+}
+function renderBomTemplatesPage(){
+ const products=new Map((db.inventory||[]).map(record=>[record.id,record]));
+ const records=matching(db.bomTemplates||[],record=>[record.name,...(record.items||[]).map(item=>products.get(item.productId)?.name||'')].join(' '));
+ const canManage=canManageQuotationConfig('bomTemplates');
+ const rows=records.map(record=>{
+  const items=Array.isArray(record.items)?record.items:[],legacy=items.some(item=>!item.productId||!products.has(item.productId));
+  const productNames=items.filter(item=>item.productId&&products.has(item.productId)).map(item=>products.get(item.productId).name);
+  return `<tr><td><strong>${esc(record.name)}</strong>${legacy?'<small>Legacy setup · recreate with inventory products</small>':''}</td><td>${productNames.length?productNames.map(esc).join('<br>'):'—'}</td><td>${items.length}</td><td>${tag(legacy?'Legacy':record.status||'Draft')}</td><td>${canManage?`${legacy?'':`<button class="cell-action" data-edit-quotation-config="bomTemplates" data-id="${esc(record.id)}">Update</button>`}<button class="cell-action" data-delete-bom-template="${esc(record.id)}">Delete</button>`:'Read only'}</td></tr>`
+ }).join('');
+ const actions=canManage?`<button class="btn subtle" type="button" data-new-quotation-config="bomTemplates">+ Add BOM template</button>${db.bomTemplates?.length?'<button class="btn subtle" type="button" data-clear-bom-templates>Clear existing templates</button>':''}`:'<span class="muted-small">Read only · BOM changes are restricted to the Business Owner</span>';
+ return `<div class="info-note">Create a BOM by selecting products from Inventory and setting quantities. Active templates are selectable in the Quotation Generator; product UOMs and rates are taken from Inventory.</div><div class="panel"><div class="table-top"><div><div class="panel-title">BOM Templates <span class="muted-small">(${records.length})</span></div><div class="panel-subtitle">Templates contain only inventory products and their quantity rules.</div></div><div class="head-actions">${actions}</div></div>${table(['Template','Inventory products','Items','Status','Action'],rows)}</div>`
+}
+async function removeBomTemplate(record){
+ if(!record||!canManageQuotationConfig('bomTemplates'))throw Error('You do not have permission to delete this BOM template.');
+ if(isDemo){db.bomTemplates=(db.bomTemplates||[]).filter(item=>item.id!==record.id);saveDemo()}
+ else{await fb.api.deleteDoc(fb.api.doc(fb.store,'bomTemplates',record.id));db.bomTemplates=(db.bomTemplates||[]).filter(item=>item.id!==record.id)}
+ await createHistory({recordType:'quotationConfig',recordId:record.id,event:'BOM template deleted',comment:`Deleted BOM template ${record.name||record.id}`})
+}
+async function clearBomTemplates(){
+ const records=[...(db.bomTemplates||[])];
+ if(!records.length)return;
+ if(!canManageQuotationConfig('bomTemplates'))throw Error('You do not have permission to delete BOM templates.');
+ if(!confirm(`Delete all ${records.length} BOM templates? This cannot be undone.`))return;
+ let deleted=0;
+ try{for(const record of records){await removeBomTemplate(record);deleted++}}
+ catch(error){throw Error(`Deleted ${deleted} of ${records.length} BOM templates. ${error.message||error}`)}
+ toast(`Deleted ${deleted} BOM templates.`);
+ render();showApp()
 }
 function downloadPriceBookCsv(){
  const fields=['id',...QUOTATION_CONFIG_MODULES.find(module=>module.collection==='customerPriceBooks').fields.map(field=>field[0])];
@@ -970,7 +1207,7 @@ function validateQuotationConfiguration(collection,record,existingId){
    record.pricingBasis=record.pricingBasis||defaultMaterialPricingBasis(record.materialCategory);
    const validPricingBases=[defaultMaterialPricingBasis(record.materialCategory),'unit'];
    if(!validPricingBases.includes(record.pricingBasis))throw Error('Choose a price basis that matches the material category.');
-   for(const [field,label] of [['customerUnitPrice','Default selling price'],['purchaseCost','Purchase cost']]){
+   for(const [field,label] of [['quotationUnitPrice','New generator unit selling price'],['customerUnitPrice','Legacy selling price'],['purchaseCost','Purchase cost']]){
     if(record[field]!==''&&(!Number.isFinite(num(record[field]))||num(record[field])<0))throw Error(`${label} must be a non-negative amount.`);
    }
    for(const [field,label] of [['capacityKwp','Panel capacity'],['capacityKwh','Inverter capacity'],['northHeight','North-side height'],['southHeight','South-side height']]){
@@ -1003,16 +1240,20 @@ function validateQuotationConfiguration(collection,record,existingId){
   record.actualSolarCapacityKw=actual;
  }
  if(collection==='bomTemplates'){
-  if(!Array.isArray(record.items)||!record.items.length)throw Error('Add at least one BOM item.');
+  if(!Array.isArray(record.items)||!record.items.length)throw Error('Add at least one inventory product.');
   const ids=new Set();
-  for(const item of record.items){
-   if(!item.id||!item.materialId||ids.has(item.id))throw Error('Each BOM row needs a unique row ID and a material ID.');
+  for(const [index,item] of record.items.entries()){
+   if(!item.id||!item.productId||ids.has(item.id))throw Error('Each BOM row needs a unique row ID and an inventory product.');
    ids.add(item.id);
-   if(!['Fixed','Formula','Design','User Input'].includes(item.quantityMode))throw Error('Choose a supported BOM quantity mode for each item.');
-   if(item.mandatory!==false&&!item.quantityMode)throw Error('Mandatory BOM items need a quantity mode.');
+   const product=db.inventory.find(candidate=>candidate.id===item.productId);
+   if(!product||product.status==='Inactive')throw Error('BOM items must reference products that exist in Inventory.');
+   item.displayOrder=index+1;
+   item.quantityMode=item.quantityMode==='Formula'?'Formula':'Fixed';
    if(item.quantityMode==='Fixed'&&(!Number.isFinite(num(item.quantity))||num(item.quantity)<=0))throw Error('Fixed BOM quantities must be positive.');
    if(item.quantityMode==='Formula'&&!['Panel Quantity','Actual Solar Capacity','Inverter Quantity','Battery Quantity'].includes(item.formula))throw Error('Choose a supported formula for every formula-based BOM item.');
+   if(item.mandatory!==false&&item.quantityMode==='Fixed')validateBomQuantity(item.quantity,product.unit||'unit');
   }
+  if(record.status==='Active'&&(db.bomTemplates||[]).some(other=>other.id!==existingId&&other.status==='Active'&&String(other.name||'').trim().toLowerCase()===String(record.name||'').trim().toLowerCase()))throw Error('An active BOM template with this name already exists.');
  }
  if(collection==='customerPriceBooks'){
   if(!record.kitCategoryId||!record.systemConfigurationId||!record.systemType||!record.phase||!record.supplyScope)throw Error('Price books must specify a kit category, system configuration, system type, phase and supply scope.');
@@ -1074,15 +1315,16 @@ function openQuotationConfigRecord(collection,existing,clone=false){
  const module=QUOTATION_CONFIG_MODULES.find(item=>item.collection===collection);
  if(!module||!canManageQuotationConfig(collection)){toast('You do not have permission to change this quotation configuration.',true);return}
  const source=clone?{...existing,name:`${existing?.name||'Configuration'} copy`,status:'Draft'}:existing||{};
- const fields=module.fields.map(field=>{
+ const formFields=module.fields;
+ const fields=formFields.map(field=>{
   const [name,,type]=field;
   if(collection==='materialMaster'&&type==='priceSlabs')return materialPriceSlabsEditor(source);
   if(collection==='bomTemplates'&&name==='items')return bomTemplateItemsEditor(source.items);
   return quotationConfigInput(source,field)
- }).join('')+(collection==='materialMaster'?'<div class="full info-note" data-material-pricing-help></div>':'')+(collection==='solarPackages'?'<div class="full info-note" data-auto-package-price-hint>Manual pricing keeps the entered fixed selling price.</div>':'');
+ }).join('')+(collection==='materialMaster'?'<div class="full info-note" data-generator-pricing-help>The new Quotation Generator uses only this price per panel / material unit. It does not use legacy rates, price slabs, customer price books, or solar package prices.</div><div class="full info-note" data-material-pricing-help></div>':'')+(collection==='bomTemplates'?'<div class="full info-note">Products, units, and rates are linked directly to Inventory. Update the inventory product to change its quotation rate.</div>':'')+(collection==='solarPackages'?'<div class="full info-note" data-auto-package-price-hint>Manual pricing keeps the entered fixed selling price.</div>':'');
  openModal(`${clone?'Clone':existing?'Update':'Create'} ${module.title}`,`Changes are saved to this company and included in quotation audit history.`,fields,async values=>{
   const record={...(clone?{}:source)};
-  for(const [name,,type] of module.fields){
+  for(const [name,,type] of formFields){
    if(type==='json'||type==='priceSlabs'){
     try{record[name]=JSON.parse(values[name]||'[]')}catch{throw Error(`${name} must contain valid JSON.`)}
    }else if(type==='boolean')record[name]=values[name]==='true';
@@ -1094,7 +1336,7 @@ function openQuotationConfigRecord(collection,existing,clone=false){
     ?(['Budget','Standard','Premium'].includes(record.productCategory)?record.productCategory:'Standard')
     :'Standard';
   }
-  if(module.fields.some(([name,,type,required])=>required&&type!=='json'&&!String(record[name]??'').trim()))throw Error('Complete all required configuration fields.');
+  if(formFields.some(([name,,type,required])=>required&&type!=='json'&&!String(record[name]??'').trim()))throw Error('Complete all required configuration fields.');
   if(collection==='customerPriceBooks'&&existing?.status==='Active'){
    const lockedFields=['name','kitCategoryId','systemConfigurationId','systemType','panelClassification','phase','batteryConfiguration','structureConfigurationId','supplyScope','pricingMethod','customerSellingPrice','pricePerKw','capacitySlabs','gstProfileId','gstInclusion','effectiveFrom'];
    if(lockedFields.some(field=>JSON.stringify(record[field]??'')!==JSON.stringify(existing[field]??'')))throw Error('Active customer prices are immutable. Clone the entry to create a new effective-dated price; only status and end date may be updated.');
@@ -1162,7 +1404,379 @@ function openQuotationConfigRecord(collection,existing,clone=false){
   wattage.addEventListener('input',updateActualCapacity);quantity.addEventListener('input',updateActualCapacity);updateActualCapacity();
  }
 }
-function renderQuotes(){let rows=matching(visible(db.quotations),q=>[leadOf(q.leadId)?.customerName,q.systemType,q.status==='Accepted'?'Confirmed':q.status,q.productName,personOf(q.assignedTo)].join(' '));const total=rows.reduce((s,q)=>s+num(q.price),0),catalogPanel=`<div class="panel"><div class="table-top"><div><div class="panel-title">Product catalog <span class="muted-small">(${db.catalog.length})</span></div><div class="panel-subtitle">Shared product rates are available in every plan; stock tracking is available on Business and Growth plans.</div></div>${businessManager()?'<button class="btn subtle" type="button" data-new-catalog>+ Add catalog item</button>':''}</div>${db.catalog.length?table(['Product','Category','Brand','Unit rate','GST','Action'],db.catalog.map(item=>`<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.category||'—')}</td><td>${esc(item.brand||'—')}</td><td>${money(item.unitRate)} / ${esc(item.unit||'unit')}</td><td>${num(item.gstRate)}%</td><td>${businessManager()?`<button class="cell-action" data-edit-catalog="${esc(item.id)}">Update</button>`:'Read only'}</td></tr>`).join('')):empty('No catalog products yet. Ask the Business Manager to add products.')}</div>`;return `${renderQuotationBranding()}${catalogPanel}<div class="stat-grid">${displayCard('Quotes created',String(rows.length),'All proposals','▤','blue')}${displayCard('Total quoted',money(total),'GST included where configured','₹','green')}${displayCard('Confirmed',String(rows.filter(q=>q.status==='Accepted').length),'Customer-approved proposals','✓','violet')}${displayCard('Awaiting reply',String(rows.filter(q=>['Sent','Revised'].includes(q.status)).length),'Sent or revised proposals','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Quotations</div><div class="panel-subtitle">Solar package pricing, GST and subsidy estimates</div></div>${filterBar('Search customer or system...',QUOTESTATUS)}</div>${table(['Quotation','Customer','System','Capacity','Gross incl. GST','Customer after subsidy','Status','Action'],rows.map(q=>`<tr><td><strong>${esc(q.id.slice(0,12))}</strong><small>Valid until ${dateLabel(q.validUntil)}</small></td><td><strong>${esc(leadOf(q.leadId)?.customerName||'—')}</strong></td><td>${esc(q.systemType)}<small>${esc(q.productName||'Manual pricing')}</small></td><td>${fmtKw(q.capacityKw)}</td><td><strong>${money(q.price)}</strong><small>GST ${num(q.gstRate)}% · ${money(q.gstAmount)}</small></td><td><strong>${money(q.customerPayable??q.price)}</strong><small>Subsidy estimate ${money(num(q.centralSubsidy)+num(q.stateSubsidy))}</small></td><td>${tag(q.status==='Accepted'?'Confirmed':q.status)}</td><td><button class="cell-action" data-print-quote="${esc(q.id)}">Print →</button><button class="cell-action" data-act="edit-quotation" data-id="${esc(q.id)}">Update</button></td></tr>`).join(''))}<p class="privacy">Subsidy is an estimate only. Confirm current central/state eligibility and tax treatment before issuing a customer offer.</p></div>`}
+function renderQuotes(){
+ if(isDemo&&(db.quotations||[]).some(quote=>['Approved','Sent','Under Negotiation'].includes(normalizeQuotationStatus(quote.status))&&quote.validUntil&&quote.validUntil<today()))setTimeout(()=>expireOpenQuotations().then(render).catch(error=>toast(error.message||'Unable to expire quotations.',true)),0);
+ const rows=matching(visible(db.quotations),q=>[leadOf(q.leadId)?.customerName,q.systemType,normalizeQuotationStatus(q.status),q.productName,personOf(q.assignedTo),quotationReference(q)].join(' ')),total=rows.reduce((sum,quote)=>sum+num(quote.price),0);
+ const quotationRows=rows.map(quote=>{
+  const reference=quotationReference(quote),status=normalizeQuotationStatus(quote.status),order=(db.salesOrders||[]).find(item=>item.quotationId===quote.id),advancePending=status==='Accepted'&&order?.status==='Advance Pending',next=quotationTransitions(status).filter(nextStatus=>nextStatus!=='Revised'&&nextStatus!=='Converted to Project'&&(!['Approved','Draft'].includes(nextStatus)||elevated())&&(status!=='Pending Approval'||elevated()));
+  return `<tr><td><strong>${esc(reference)}</strong><small>Valid until ${dateLabel(quote.validUntil)}</small>${quote.revisionOf?`<small>Version ${num(quote.version)||1} · revises ${esc(quote.revisionOf)}</small>`:''}</td><td><strong>${esc(leadOf(quote.leadId)?.customerName||'—')}</strong></td><td>${esc(quote.systemType)}<small>${esc(quote.productName||'Manual pricing')}</small></td><td>${fmtKw(quote.capacityKw)}</td><td><strong>${money(quote.price)}</strong><small>GST ${num(quote.gstRate)}% · ${money(quote.gstAmount)}</small></td><td><strong>${money(quote.customerPayable??quote.price)}</strong><small>${advancePending?'Payment: Advance Pending':`Subsidy estimate ${money(num(quote.centralSubsidy)+num(quote.stateSubsidy))}`}</small></td><td>${tag(status)}</td><td>${status!=='Pending Approval'?`<button class="cell-action" data-print-quote="${esc(quote.id)}">View / Print</button>`:''}${status==='Draft'?`<button class="cell-action" data-act="edit-quotation" data-id="${esc(quote.id)}">Edit</button>`:''}${next.length?`<button class="cell-action" data-quotation-status="${esc(quote.id)}">Update status</button>`:''}${status==='Revision Requested'?`<button class="cell-action" data-quotation-revision="${esc(quote.id)}">Create revision</button>`:''}</td></tr>`
+ }).join('');
+ return `${renderQuotationBranding()}<div class="stat-grid">${displayCard('Quotes created',String(rows.length),'All proposals','▤','blue')}${displayCard('Total quoted',money(total),'GST included where configured','₹','green')}${displayCard('Accepted',String(rows.filter(quote=>['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quote.status))).length),'Customer-approved proposals','✓','violet')}${displayCard('Awaiting reply',String(rows.filter(quote=>['Sent','Under Negotiation','Revision Requested'].includes(normalizeQuotationStatus(quote.status))).length),'Sent or awaiting customer response','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Quotation register</div><div class="panel-subtitle">Move quotations through approved lifecycle steps. Acceptance records the lead win and booking advance separately.</div></div>${filterBar('Search customer, quotation ID or system...',QUOTESTATUS)}</div>${table(['Quotation ID','Customer','System','Capacity','Gross incl. GST','Customer after subsidy / payment','Status','Action'],quotationRows)}<p class="privacy">Subsidy is an estimate only. Confirm current central/state eligibility and tax treatment before issuing a customer offer.</p></div>`
+}
+async function expireOpenQuotations(){
+ const expirable=new Set(['Approved','Sent','Under Negotiation','Revision Requested']);
+ for(const quote of db.quotations||[]){
+  const status=normalizeQuotationStatus(quote.status);
+  if(expirable.has(status)&&quote.validUntil&&quote.validUntil<today())await writeRecord('quotations',{status:'Expired',statusChangedAt:stamp(),statusChangedBy:uid(),statusReason:'Quotation validity ended.',updatedAt:stamp()},quote.id)
+ }
+}
+function openQuotationStatus(quote){
+ const current=normalizeQuotationStatus(quote.status),next=quotationTransitions(current).filter(status=>status!=='Revised'&&(!['Approved','Draft'].includes(status)||elevated()));
+ if(current==='Pending Approval'&&!elevated()){toast('Only a manager can review a quotation override.',true);return}
+ if(!next.length){toast('This quotation has no available status transitions.',true);return}
+ const fields=`<div class="full"><strong>${esc(quotationReference(quote))}</strong> · ${esc(current)}</div>${select('status','Next status',next,next[0])}${textarea('reason','Transition note (required for rejection or cancellation)',quote.statusReason||'')}`;
+ openModal('Update quotation status','Select a permitted next step. Status changes are retained in the audit history.',fields,values=>transitionQuotation(quote,values.status,values.reason),{recordType:'quotation',recordId:quote.id,leadId:quote.leadId,assignedTo:quote.assignedTo},'Update status →')
+}
+async function ensureSalesOrderForAcceptedQuotation(quote){
+ let order=(db.salesOrders||[]).find(item=>item.quotationId===quote.id);
+ if(order)return order;
+ const lead=leadOf(quote.leadId);if(!lead)throw Error('The quotation customer could not be found.');
+ const orderId=`SO-${Date.now().toString(36)}${Math.floor(Math.random()*999)}`;
+ order={id:orderId,leadId:quote.leadId,quotationId:quote.id,assignedTo:quote.assignedTo||lead.assignedTo,status:'Advance Pending',contractBasis:quote.contractBasis||'GST inclusive',initialDepositPercent:num(quote.initialDepositPercent??20),contractValue:num(quote.customerPayable??quote.price),confirmedAt:stamp(),confirmedBy:uid(),createdAt:stamp(),createdBy:uid(),tenantId:tenantId()};
+ const id=await writeRecord('salesOrders',order);
+ return db.salesOrders.find(item=>item.id===id)||{...order,id}
+}
+async function ensureBookingAdvancePayment(quote,order){
+ if(!planHasFeature('payments'))return;
+ const existing=(db.payments||[]).find(payment=>payment.salesOrderId===order.id&&String(payment.kind||'').toLowerCase()==='booking advance');
+ if(existing)return existing.id;
+ const amount=requiredBookingAdvance(order.contractValue,order.initialDepositPercent);
+ if(amount<=0)return null;
+ const payment={leadId:quote.leadId,quotationId:quote.id,salesOrderId:order.id,assignedTo:quote.assignedTo||leadOf(quote.leadId)?.assignedTo||uid(),kind:'Booking Advance',amount,totalAmount:amount,gstRate:0,gstAmount:0,paymentMode:'Bank transfer',paymentDate:today(),referenceNo:'',supportingDocument:'',idempotencyKey:'',status:'Promised',createdAt:stamp(),createdBy:uid(),updatedAt:stamp()};
+ return writeRecord('payments',payment)
+}
+async function reconcileAcceptedQuotations(){
+ for(const quote of db.quotations||[]){
+  if(normalizeQuotationStatus(quote.status)!=='Accepted')continue;
+  const order=await ensureSalesOrderForAcceptedQuotation(quote);
+  await ensureBookingAdvancePayment(quote,order);
+  await ensureProjectForAcceptedQuotation(quote,order)
+ }
+}
+async function transitionQuotation(quote,target,reason=''){
+ const current=normalizeQuotationStatus(quote.status),next=normalizeQuotationStatus(target),note=String(reason||'').trim();
+ if(!canTransitionQuotation(current,next))throw Error(`Quotation cannot move from ${current} to ${next}.`);
+ if(['Approved','Draft'].includes(next)&&!elevated())throw Error('Only a manager can approve or return a quotation for changes.');
+ if(current==='Pending Approval'&&!elevated())throw Error('Only a manager can review a quotation override.');
+ if(next==='Pending Approval'&&!quote.configurationSnapshot?.priceOverride)throw Error('Pending approval is reserved for quotations with a restricted price override.');
+ if(next==='Approved'&&current==='Pending Approval'&&!quote.configurationSnapshot?.priceOverride)throw Error('No restricted price override is awaiting approval.');
+ if(['Rejected','Cancelled'].includes(next)&&!note)throw Error('Enter a reason for rejecting or cancelling the quotation.');
+ if(next==='Expired'&&(!quote.validUntil||quote.validUntil>=today()))throw Error('A quotation can be expired only after its validity date has passed.');
+ if(next==='Accepted'&&terminalLeadStage(leadOf(quote.leadId)?.stage))throw Error('Terminal leads cannot accept a quotation.');
+ if(next==='Converted to Project')throw Error('A quotation is converted only after its required booking advance is verified.');
+ const data={status:next,statusChangedAt:stamp(),statusChangedBy:uid(),statusReason:note,updatedAt:stamp()};
+ if(next==='Approved'&&quote.configurationSnapshot?.priceOverride){
+  const snapshot={...quote.configurationSnapshot,priceOverride:{...quote.configurationSnapshot.priceOverride,approvalStatus:'Approved',authorizedBy:uid(),authorizedAt:stamp()}};
+  data.configurationSnapshot=snapshot
+ }
+ await writeRecord('quotations',data,quote.id);
+ if(next==='Accepted'){
+  const accepted=db.quotations.find(item=>item.id===quote.id),lead=leadOf(quote.leadId),order=await ensureSalesOrderForAcceptedQuotation(accepted);
+  await ensureBookingAdvancePayment(accepted,order);
+  if(lead.stage!=='Won')await writeRecord('leads',{stage:'Won',orderId:order.id,updatedAt:stamp()},lead.id);
+  else if(lead.orderId!==order.id)await writeRecord('leads',{orderId:order.id,updatedAt:stamp()},lead.id);
+  await ensureProjectForAcceptedQuotation(accepted,order)
+ }else if(next==='Revised'){
+  await createHistory({recordType:'quotation',recordId:quote.id,leadId:quote.leadId,assignedTo:quote.assignedTo,event:'Quotation version superseded',comment:note})
+ }else await syncLeadStatus(quote.leadId)
+}
+function openQuotationGenerator(existing=null,revision=false){
+ if(!featurePageAllowed('quotationPreview')){toast('Quotation features are no longer available.',true);return}
+ if(existing&&!revision&&normalizeQuotationStatus(existing.status)!=='Draft'){toast('Only draft quotations can be edited. Request a revision to create a new version.',true);return}
+ if(revision&&normalizeQuotationStatus(existing?.status)!=='Revision Requested'){toast('Request a revision before creating a new quotation version.',true);return}
+ const snapshot=existing?.configurationSnapshot||{};
+ const savedSystem=activeQuotationConfigurations('systemConfigurations').find(item=>item.id===(existing?.systemConfigurationId||snapshot.system?.id));
+ quotationPreviewState=existing?{
+  leadId:existing.leadId||'',customerName:existing.customerDetailsSnapshot?.customerName||leadOf(existing.leadId)?.customerName||'',customerPhone:existing.customerDetailsSnapshot?.phone||leadOf(existing.leadId)?.phone||'',systemType:existing.systemType||snapshot.system?.systemType||'',
+  systemConfigurationId:existing.systemConfigurationId||snapshot.system?.id||'',capacityChoiceId:quotationCapacityChoiceId(savedSystem?.nominalCapacityKw||snapshot.system?.nominalCapacityKw,savedSystem?.phase||snapshot.system?.phase||existing.phase),capacityKw:savedSystem?.nominalCapacityKw||snapshot.system?.nominalCapacityKw||0,phase:savedSystem?.phase||snapshot.system?.phase||existing.phase||'',panelClassification:existing.panelClassification||snapshot.system?.panelClassification||'NDCR',
+  bomTemplateId:existing.bomTemplateId||snapshot.bomTemplate?.id||'',
+  structureConfigurationId:existing.structureConfigurationId||snapshot.structure?.id||'',
+  gstProfileId:snapshot.gstProfile?.id||'',paymentTemplateId:existing.paymentTemplateId||snapshot.paymentTemplate?.id||'',
+  quantities:snapshot.bomQuantities||{},materialIds:snapshot.materialIdsByBomItem||{},chargeAmounts:snapshot.chargeAmounts||{},
+  omittedRowIds:snapshot.omittedBomItemIds||[],optionalTouchedIds:snapshot.optionalTouchedBomItemIds||[],northHeight:snapshot.structure?.northHeight,
+  southHeight:snapshot.structure?.southHeight,customSpecs:snapshot.customStructureSpecifications||'',
+  override:Boolean(snapshot.priceOverride),revisedPrice:snapshot.priceOverride?.amount||'',
+  overrideReason:snapshot.priceOverride?.reason||'',existingId:revision?'':existing.id,
+  revisionOf:revision?existing.id:'',version:revision?num(existing.version||1)+1:num(existing.version||1),
+  sourceRecord:existing,dirty:false,calculation:null,error:''
+ }:null;
+ goPage('quotationPreview')
+}
+function previewUnitKey(value){
+ const unit=String(value||'').trim().toLowerCase().replace(/[.\s]/g,'');
+ if(['m','meter','meters','metre','metres','mtr'].includes(unit))return 'm';
+ if(['no','nos','number','numbers','pc','pcs','piece','pieces','unit','units'].includes(unit))return 'count';
+ return unit
+}
+function inventoryProductMaterialCategory(product){
+ const label=`${product.category||''} ${product.name||''}`.toLowerCase();
+ if(/solar panel|pv module|photovoltaic/.test(label))return 'Solar PV Module';
+ if(/inverter/.test(label))return /hybrid/.test(label)?'Hybrid Inverter':'On-grid Inverter';
+ if(/battery/.test(label))return 'Lithium Battery';
+ if(/ac\s*cable/.test(label))return 'AC Cable';
+ if(/dc\s*cable/.test(label))return 'DC Cable';
+ if(/earth(?:ing)?\s*cable/.test(label))return 'Earthing Cable';
+ if(/acdb|ac distribution box/.test(label))return 'AC Distribution Box';
+ if(/dcdb|dc combiner|dc distribution box/.test(label))return 'DC Combiner Box';
+ if(/earth bit|earthing bit/.test(label))return 'Earthing Bit';
+ if(/earthing kit|earth electrode/.test(label))return 'Earthing Kit';
+ if(/lightning arrester/.test(label))return 'Lightning Arrester';
+ if(/mounting structure|structure/.test(label))return 'Module Mounting Structure';
+ if(/installation|commissioning/.test(label))return 'Installation and Commissioning';
+ if(/accessor/.test(label))return 'Other Accessories';
+ if(/monitor/.test(label))return 'Monitoring Device';
+ return product.category||'Other Accessories'
+}
+function quotationInventoryMaterials(){
+ return (db.inventory||[]).filter(product=>product.id&&product.name&&product.status!=='Inactive').map(product=>({
+  ...product,
+  id:product.id,
+  productId:product.id,
+  inventoryProduct:true,
+  materialCategory:inventoryProductMaterialCategory(product),
+  description:product.name,
+  make:product.brand||'',
+  capacity:num(product.panelCapacityWp)>0?`${num(product.panelCapacityWp)} Wp`:'',
+  capacityKwp:num(product.panelCapacityWp)>0?num(product.panelCapacityWp)/1000:0,
+  capacityKwh:0,
+  uom:product.unit||'unit',
+  quotationUnitPrice:num(product.unitRate),
+  customerUnitPrice:num(product.unitRate),
+  customerPriceSlabs:[],
+  pricingBasis:'unit',
+  purchaseCost:num(product.purchaseCost),
+  phase:product.phase||'',
+  status:product.status||'Active',
+  displayInQuotation:true
+ }))
+}
+function structureInventoryProduct(configurationId){
+ const productIds={'STRUCTURE-STANDARD':'SKU-3KW-STRUCTURE-STANDARD','STRUCTURE-HIGH-RAISED':'SKU-3KW-STRUCTURE-HIGH-RAISED','STRUCTURE-MINI-RAIL':'SKU-3KW-STRUCTURE-MINI-RAIL'};
+ const productId=productIds[configurationId];
+ return productId?db.inventory.find(item=>item.id===productId)||null:null
+}
+function supportedQuotationCapacity(system){
+ const capacity=Math.round(num(system.nominalCapacityKw));
+ return capacity>=2&&capacity<=100&&(capacity<=5||system.phase==='Three Phase')
+}
+function quotationCapacityChoiceId(capacity,phase){
+ return `capacity-${Math.round(num(capacity))}-${String(phase||'').toLowerCase().replace(/\s+/g,'-')}`
+}
+function quotationCapacityOptions(systemType){
+ const options=[];
+ for(let capacity=2;capacity<=100;capacity++){
+  for(const phase of capacity<=5?['Single Phase','Three Phase']:['Three Phase']){
+   options.push({id:quotationCapacityChoiceId(capacity,phase),nominalCapacityKw:capacity,systemType,phase})
+  }
+ }
+ return options
+}
+function configuredSystemForCapacity(systems,systemType,capacity,phase,panelClassification){
+ const matches=systems.filter(item=>item.systemType===systemType&&Math.round(num(item.nominalCapacityKw))===num(capacity)&&item.phase===phase&&supportedQuotationCapacity(item));
+ return matches.find(item=>item.panelClassification===panelClassification)||matches[0]||null
+}
+function quotationPreviewContext(){
+ const leads=choiceLeads(),systems=activeQuotationConfigurations('systemConfigurations').filter(supportedQuotationCapacity),structures=activeQuotationConfigurations('structureConfigurations'),materials=quotationInventoryMaterials(),templates=activeQuotationConfigurations('bomTemplates'),gstProfiles=activeQuotationConfigurations('gstProfiles'),paymentTemplates=activeQuotationConfigurations('paymentTemplates');
+ if(!quotationPreviewState){
+  const firstSystem=systems[0],firstTemplate=templates[0],structureConfigurationId=structures.find(item=>item.id==='STRUCTURE-STANDARD')?.id||structures[0]?.id||'',matchingLead=leads.find(item=>num(leadOf(item.id)?.capacityKw)===num(firstSystem?.nominalCapacityKw));
+  const initialLead=matchingLead||leadOf(leads[0]?.id);
+  quotationPreviewState={leadId:matchingLead?.id||leads[0]?.id||'',customerName:initialLead?.customerName||'',customerPhone:initialLead?.phone||'',systemType:firstSystem?.systemType||'',systemConfigurationId:firstSystem?.id||'',capacityChoiceId:quotationCapacityChoiceId(firstSystem?.nominalCapacityKw,firstSystem?.phase),capacityKw:num(firstSystem?.nominalCapacityKw),phase:firstSystem?.phase||'',panelClassification:firstSystem?.panelClassification||'NDCR',bomTemplateId:firstTemplate?.id||'',structureConfigurationId,gstProfileId:gstProfiles[0]?.id||'',paymentTemplateId:paymentTemplates[0]?.id||'',quantities:{},materialIds:{},chargeAmounts:{},omittedRowIds:[],optionalTouchedIds:[],northHeight:'',southHeight:'',customSpecs:'',override:false,revisedPrice:'',overrideReason:'',existingId:'',revisionOf:'',version:1,sourceRecord:null,dirty:false,calculation:null,error:''};
+ }
+ const state=quotationPreviewState;
+ if(!leads.some(item=>item.id===state.leadId))state.leadId=leads[0]?.id||'';
+ if(!templates.some(item=>item.id===state.bomTemplateId))state.bomTemplateId=templates[0]?.id||'';
+ if(!structures.some(item=>item.id===state.structureConfigurationId))state.structureConfigurationId=structures[0]?.id||'';
+ let system=systems.find(item=>item.id===state.systemConfigurationId&&item.systemType===state.systemType);
+ if(system){
+  state.capacityChoiceId=quotationCapacityChoiceId(system.nominalCapacityKw,system.phase);
+  state.capacityKw=num(system.nominalCapacityKw);state.phase=system.phase||'';state.panelClassification=system.panelClassification||state.panelClassification||'NDCR'
+ }else{
+  const capacityOptions=quotationCapacityOptions(state.systemType),capacityChoice=capacityOptions.find(item=>item.id===state.capacityChoiceId)||capacityOptions.find(item=>item.nominalCapacityKw===num(state.capacityKw)&&item.phase===state.phase)||capacityOptions[0];
+  if(capacityChoice){
+   state.capacityChoiceId=capacityChoice.id;state.capacityKw=capacityChoice.nominalCapacityKw;state.phase=capacityChoice.phase;
+   system=configuredSystemForCapacity(systems,state.systemType,capacityChoice.nominalCapacityKw,capacityChoice.phase,state.panelClassification);
+   if(system){state.systemConfigurationId=system.id;state.panelClassification=system.panelClassification||state.panelClassification}
+   else{
+    state.systemConfigurationId='';
+    system={id:`${capacityChoice.id}-${state.panelClassification||'NDCR'}`,systemType:state.systemType,nominalCapacityKw:capacityChoice.nominalCapacityKw,phase:capacityChoice.phase,panelClassification:state.panelClassification||'NDCR',actualSolarCapacityKw:0,inverterCapacityKw:capacityChoice.nominalCapacityKw}
+   }
+  }else{
+   system=systems[0]||null;state.systemType=system?.systemType||'';state.systemConfigurationId=system?.id||'';
+   state.capacityChoiceId=quotationCapacityChoiceId(system?.nominalCapacityKw,system?.phase);state.capacityKw=num(system?.nominalCapacityKw);state.phase=system?.phase||'';state.panelClassification=system?.panelClassification||'NDCR'
+  }
+ }
+ if(!gstProfiles.some(item=>item.id===state.gstProfileId))state.gstProfileId=gstProfiles[0]?.id||'';
+ if(!paymentTemplates.some(item=>item.id===state.paymentTemplateId))state.paymentTemplateId=paymentTemplates[0]?.id||'';
+ const leadChoice=leads.find(item=>item.id===state.leadId),lead=leadOf(leadChoice?.id),template=templates.find(item=>item.id===state.bomTemplateId),structureRecord=structures.find(item=>item.id===state.structureConfigurationId),structureProduct=structureInventoryProduct(structureRecord?.id),gstProfile=gstProfiles.find(item=>item.id===state.gstProfileId),paymentTemplate=paymentTemplates.find(item=>item.id===state.paymentTemplateId);
+ if(!Object.prototype.hasOwnProperty.call(state,'customerName'))state.customerName=lead?.customerName||'';
+ if(!Object.prototype.hasOwnProperty.call(state,'customerPhone'))state.customerPhone=lead?.phone||'';
+ const structure=structureRecord?{...structureRecord,northHeight:state.northHeight===''?structureRecord.northHeight:state.northHeight,southHeight:state.southHeight===''?structureRecord.southHeight:state.southHeight}:null;
+ const selection=system&&structure?{systemConfigurationId:system.id,systemType:system.systemType,nominalCapacityKw:num(system.nominalCapacityKw),panelClassification:system.panelClassification,phase:system.phase,batteryConfiguration:batteryConfigurationForSystem(system),structureConfigurationId:structure.id,supplyScope:structure.supplyScope,actualSolarCapacityKw:num(system.actualSolarCapacityKw)}:null;
+ const errors=[];
+ if(!leadChoice||!lead)errors.push('Select a customer lead.');
+ if(!selection)errors.push('An active system and mounting structure are required.');
+ if(!template)errors.push('Select an active BOM template configured with Inventory products.');
+ if(!gstProfile)errors.push('An active GST profile is required.');
+ if(!paymentTemplate)errors.push('An active payment milestone template is required.');
+ if(template&&(!Array.isArray(template.items)||!template.items.length))errors.push('The selected active BOM template has no inventory products.');
+ let rows=[],quantityError='';
+ if(template&&selection){
+  try{
+   rows=buildInventoryBom(template,system,materials,state.quantities).map(item=>{
+    const material=item.product,included=item.included||material.included===true,omitted=state.omittedRowIds.includes(item.id);
+    let unitPrice=0;
+    try{unitPrice=resolveMaterialQuotationUnitPrice(material,included)}
+    catch(error){if(!omitted)errors.push(error.message||`Enter a unit selling price for ${material.description}.`)}
+    return {source:item.source,sourceRowId:item.id,material,quantity:item.quantity,uom:item.uom,mandatory:item.source.mandatory!==false,omitted,included,category:material.materialCategory,unitPrice,amount:num(item.quantity)*unitPrice,bomItem:{materialId:item.productId,productId:item.productId,description:material.description,make:material.make||'',quantity:item.quantity,uom:item.uom,customerUnitPrice:unitPrice,quotationUnitPrice:unitPrice,included}}
+   })
+  }catch(error){quantityError=error.message||'Unable to load the selected inventory BOM.'}
+ }
+ const chargeDefinitions=[
+  {label:'Mounting structure',matches:categoryName=>categoryName==='Module Mounting Structure'},
+  {label:'Installation',matches:categoryName=>categoryName==='Installation and Commissioning'},
+  {label:'Other accessories',matches:categoryName=>categoryName==='Other Accessories'},
+  {label:'Civil work',matches:categoryName=>/civil/i.test(categoryName)},
+  {label:'Transportation',matches:categoryName=>/transport/i.test(categoryName)}
+ ];
+ const charges=chargeDefinitions.map(group=>({label:group.label,rows:rows.filter(row=>group.matches(String(row.category||'')))}));
+ const panelRows=rows.filter(row=>row.category==='Solar PV Module'&&!row.omitted),dcCapacity=panelRows.length?panelRows.reduce((sum,row)=>sum+num(row.quantity)*num(row.material.capacityKwp),0):num(system?.actualSolarCapacityKw);
+ const rate=(()=>{if(!gstProfile)return 0;try{return effectiveGstRate(gstProfile)}catch(error){errors.push(error.message||'The selected GST profile is invalid.');return 0}})();
+ const requiresStructureHeights=rows.some(row=>row.category==='Module Mounting Structure'&&(num(row.material.northHeight)>0||num(row.material.southHeight)>0));
+ return {leads,systems,structures,materials,gstProfiles,paymentTemplates,lead,system,structureRecord,structureProduct,structure,gstProfile,paymentTemplate,selection,templates,template,rows,charges,errors,quantityError,requiresStructureHeights,dcCapacity,acCapacity:num(system?.inverterCapacityKw),gstRate:rate}
+}
+function quotationPreviewPrice(context){
+ if(context.errors.length)throw Error(context.errors[0]);
+ if(context.quantityError)throw Error(context.quantityError);
+ if(context.structure?.name&&/custom structure/i.test(context.structure.name)&&!String(quotationPreviewState.customSpecs||'').trim())throw Error('Custom structure specifications are required.');
+ if(!context.rows.some(row=>!row.omitted))throw Error('Add at least one BOM material before calculating price.');
+ if(!Number.isFinite(context.dcCapacity)||context.dcCapacity<=0)throw Error('The selected system configuration needs a valid DC capacity.');
+ validateMilestones(context.paymentTemplate.milestones);
+ const materialMap=new Map(context.materials.map(item=>[item.id,item]));
+ const lines=context.rows.filter(row=>!row.omitted).map(row=>{
+  const material=materialMap.get(row.material.id);
+  return {description:row.source.description||material.description,quantity:validateBomQuantity(row.quantity,row.uom),unitCost:num(material.purchaseCost),unitSellingPrice:num(row.unitPrice),included:row.included}
+ });
+ if(quotationPreviewState.override&&lines.some(line=>line.unitCost<=0))throw Error('Purchase costs must be configured for every included material before an override can be validated.');
+ const overrideReason=String(quotationPreviewState.overrideReason||'').trim(),authorizedBelowCost=quotationPreviewState.override&&businessManager()&&overrideReason;
+ const chargeDefinitions=[['installation','Installation'],['otherAccessories','Other accessories'],['civilWork','Civil work'],['transportation','Transportation']];
+ const additionalCosts=chargeDefinitions.flatMap(([id,description])=>{
+  const raw=quotationPreviewState.chargeAmounts?.[id]??'';
+  if(raw==='')return [];
+  const sellingPrice=Number(raw);
+  if(!Number.isFinite(sellingPrice)||sellingPrice<0)throw Error(`${description} charge must be zero or a positive amount.`);
+  return sellingPrice>0?[{description,cost:sellingPrice,sellingPrice}]:[]
+ });
+ const pricing=calculateQuotationPricing({pricingMethod:'material-selling-prices',lines,additionalCosts,allowBelowCost:Boolean(authorizedBelowCost),paymentMilestones:context.paymentTemplate.milestones});
+ let taxableValue=pricing.grossSellingPrice,priceOverride=null;
+ if(quotationPreviewState.override){
+  const reason=String(quotationPreviewState.overrideReason||'').trim(),amount=Number(quotationPreviewState.revisedPrice);
+  if(!reason)throw Error('Enter the price override reason.');
+  if(!Number.isFinite(amount)||amount<=0)throw Error('Enter a positive revised selling price excluding GST.');
+  if(amount<pricing.totalCost&&!authorizedBelowCost)throw Error('A below-cost override requires Business Owner authorization and a reason.');
+  taxableValue=amount;
+  priceOverride={amount,reason,approvalStatus:businessManager()?'Approved':'Pending',...(businessManager()?{authorizedBy:uid(),authorizedAt:stamp()}:{submittedBy:uid(),submittedAt:stamp()})}
+ }
+ const tax=calculateConfiguredTax(taxableValue,context.gstProfile,false),paymentPlan=[];
+ let allocated=0;
+ context.paymentTemplate.milestones.forEach((milestone,index,array)=>{
+  const amount=index===array.length-1?Math.round((tax.total-allocated+Number.EPSILON)*100)/100:Math.round((tax.total*num(milestone.percent)/100+Number.EPSILON)*100)/100;
+  allocated+=amount;
+  paymentPlan.push({name:milestone.name,percent:num(milestone.percent),amount})
+ });
+ return {pricing,tax,taxableValue,price:tax.total,paymentPlan,priceOverride}
+}
+function quotationPreviewMoney(value){return '₹'+num(value).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function renderQuotationPreview(){
+ const context=quotationPreviewContext(),state=quotationPreviewState,currentCalculation=state.calculation;
+ const qSelect=(id,label,options,value,display=item=>item.name,required=true)=>`<div><label for="${id}">${label}${required?' *':''}</label><select id="${id}" data-qwf-field="${id}" ${options.length?'':'disabled'}>${options.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(value)?'selected':''} ${item.unavailable?'disabled':''}>${esc(display(item))}</option>`).join('')||'<option value="">No active records</option>'}</select></div>`;
+ const systemTypeOptions=[...new Set(context.systems.map(item=>item.systemType).filter(Boolean))].map(type=>({id:type,name:type}));
+ const capacityOptions=quotationCapacityOptions(state.systemType),panelClassificationOptions=['DCR','NDCR'].map(value=>({id:value,name:value}));
+ const chargeDefinitions=[['installation','Installation'],['otherAccessories','Other accessories'],['civilWork','Civil work'],['transportation','Transportation']];
+ const selectionMarkup=context.rows.length?`<div class="qwf-tablewrap"><table><thead><tr><th>Inventory product</th><th>Quantity</th><th>UOM</th><th class="num">Unit price (₹)</th><th class="num">Amount (₹)</th></tr></thead><tbody>${context.rows.map(row=>{
+  const qty=Number(row.quantity),amount=!row.omitted&&Number.isFinite(qty)&&row.unitPrice>0?qty*row.unitPrice:null;
+  const optionalToggle=row.mandatory?'':`<label class="qwf-optional"><input type="checkbox" data-qwf-optional="${esc(row.sourceRowId)}" ${row.omitted?'':'checked'}> Optional</label>`;
+  return `<tr class="${row.omitted?'qwf-row-omitted':''}"><td>${optionalToggle}<strong>${esc(row.material.description)}</strong>${row.material.brand?`<small>${esc(row.material.brand)}</small>`:''}</td><td><input data-qwf-quantity="${esc(row.sourceRowId)}" type="number" min="${isMeterQuantityUnit(row.uom)?'0.01':'1'}" step="${isMeterQuantityUnit(row.uom)?'0.01':'1'}" value="${esc(row.quantity)}" ${row.omitted?'disabled':''} aria-label="Quantity for ${esc(row.material.description)}"></td><td>${esc(row.uom||'—')}</td><td class="num">${row.unitPrice>0?quotationPreviewMoney(row.unitPrice):row.included?'<span class="qwf-muted">Included</span>':'<span class="qwf-muted">Rate unavailable</span>'}</td><td class="num">${row.omitted?'Not included':amount!==null?quotationPreviewMoney(amount):row.included?'<span class="qwf-muted">Included</span>':'<span class="qwf-muted">Resolve quantity / rate</span>'}</td></tr>`
+ }).join('')}</tbody></table></div>`:'<p class="qwf-warning">Select an active BOM template containing products from Inventory.</p>';
+ const pricingText=currentCalculation?quotationPreviewMoney(currentCalculation.pricing.grossSellingPrice):'—',taxableText=currentCalculation?quotationPreviewMoney(currentCalculation.taxableValue):'—',taxText=currentCalculation?quotationPreviewMoney(currentCalculation.tax.taxAmount):'—',totalText=currentCalculation?quotationPreviewMoney(currentCalculation.price):'—';
+ const status=state.error||context.errors[0]||context.quantityError||(currentCalculation?'Calculated · Product and service prices validated':'Calculate price before generating quotation.');
+ const footStatus=currentCalculation?'Draft · Ready to generate':'Draft · Price not calculated';
+ const paymentRows=context.paymentTemplate?(context.paymentTemplate.milestones||[]).map((milestone,index,array)=>{
+  let amount='—';
+  if(currentCalculation){
+   const saved=currentCalculation.paymentPlan[index];
+   amount=quotationPreviewMoney(saved?.amount||0)
+  }
+  return `<tr><td>${esc(milestone.name)}</td><td class="num">${num(milestone.percent)}%</td><td class="num">${amount}</td></tr>`
+ }).join(''):'<tr><td colspan="3">No active payment milestone template is configured.</td></tr>';
+ const dialogSummary=currentCalculation?`<div class="qwf-sum"><div class="qwf-line"><span>Product and service selling price</span><b>${quotationPreviewMoney(currentCalculation.pricing.grossSellingPrice)}</b></div><div class="qwf-line"><span>Taxable amount</span><b>${quotationPreviewMoney(currentCalculation.tax.taxableValue)}</b></div><div class="qwf-line"><span>GST (${num(currentCalculation.tax.effectiveRate).toFixed(2)}%)</span><b>${quotationPreviewMoney(currentCalculation.tax.taxAmount)}</b></div><div class="qwf-line qwf-grand"><span>Total amount</span><span>${quotationPreviewMoney(currentCalculation.price)}</span></div></div>`:'';
+ const canGenerate=Boolean(currentCalculation&&!context.errors.length&&!context.quantityError);
+ const chargeFields=chargeDefinitions.map(([id,label])=>{const value=Object.prototype.hasOwnProperty.call(state.chargeAmounts||{},id)?state.chargeAmounts[id]:'';return `<label>${esc(label)} cost (₹)<input type="number" min="0" step="0.01" data-qwf-charge="${id}" value="${esc(value)}"></label>`}).join('');
+ return `<div class="quotation-preview-wireframe"><div class="qwf-main"><div class="qwf-page-toolbar"><div><h1>Create new quotation</h1><p>Select an active BOM template; products, rates, and UOMs are read from Inventory.</p></div><button class="btn subtle" type="button" data-page-go="quotations">← Quotations</button></div>
+ <section class="qwf-panel"><h2>01 · Customer and capacity</h2><div class="qwf-grid">${qSelect('customer','CRM lead',context.leads,state.leadId,item=>item.name)}${qSelect('bomTemplateId','BOM template',context.templates,state.bomTemplateId,item=>item.name)}${qSelect('type','System type',systemTypeOptions,state.systemType,item=>item.name)}${qSelect('capacity','Select capacity',capacityOptions,state.capacityChoiceId,item=>`${item.nominalCapacityKw} kW · ${item.phase}`)}${qSelect('panelClassification','Panel classification',panelClassificationOptions,state.panelClassification,item=>item.name)}</div><p class="qwf-note">Customer details come from the selected CRM lead, which keeps this quotation linked to the sales pipeline.</p><p class="qwf-note">Capacity options are fixed from 2–100 kW: 2–5 kW offer single- and three-phase choices; 6–100 kW offer three-phase only. The selected BOM template applies to this quotation.</p></section>
+ <section class="qwf-panel"><h2>02 · Select materials and quantities</h2>${selectionMarkup}<div class="qwf-bar"><button class="btn primary qwf-primary" id="calculate" type="button" data-qwf-calculate>Calculate price</button></div><p id="ratings" class="qwf-note">Actual DC capacity: ${context.dcCapacity>0?`${num(context.dcCapacity).toFixed(3)} kWp`:'Unavailable · selected inventory panel needs capacity in kWp'} · Nominal AC rating: ${context.acCapacity?`${context.acCapacity} kW`:'Unavailable'}.</p></section>
+ <section class="qwf-panel"><h2>03 · Structure, scope and additional charges</h2><div class="qwf-grid">${chargeFields}</div><label for="customSpecs" class="qwf-top-label">Custom structure specifications</label><textarea id="customSpecs" data-qwf-field="customSpecs">${esc(state.customSpecs||'')}</textarea><p class="qwf-note">Enter amounts only for services not already included in selected product prices or BOM materials.</p></section>
+ <section class="qwf-panel"><h2>04 · Pricing</h2><div class="qwf-grid"><div><label class="qwf-checkbox"><input type="checkbox" id="override" data-qwf-field="override" ${state.override?'checked':''}> Override pricing</label><div id="overrideFields" class="${state.override?'':'hidden'}"><label for="revised">Revised selling price excluding GST</label><input id="revised" data-qwf-field="revisedPrice" type="number" min="0.01" step="0.01" value="${esc(state.revisedPrice)}"><label for="reason" class="qwf-top-label">Override reason *</label><textarea id="reason" data-qwf-field="overrideReason">${esc(state.overrideReason)}</textarea><label>Authorization</label><input value="${businessManager()?'Business Owner':'Business Owner approval required'}" readonly></div><label for="gst" class="qwf-top-label">GST percentage</label><input id="gst" type="number" value="${num(context.gstRate).toFixed(2)}" readonly><p>${esc(context.gstProfile?.name||'Active GST profile')} · GST is read from the active profile.</p></div><div class="qwf-sum"><div class="qwf-line"><span>Calculated product + service price</span><b id="subtotal">${pricingText}</b></div><div class="qwf-line"><span>Taxable amount</span><b id="taxable">${taxableText}</b></div><div class="qwf-line"><span>GST amount</span><b id="tax">${taxText}</b></div><div class="qwf-line qwf-grand"><span>Total amount</span><span id="total">${totalText}</span></div></div></div><div id="status" class="${state.error||context.errors.length||context.quantityError?'qwf-warning':'qwf-note'}">${esc(status)}</div></section>
+ <section class="qwf-panel"><h2>05 · Payment milestones</h2><label for="paymentTemplateId">Select payment milestones *</label><select id="paymentTemplateId" data-qwf-field="paymentTemplateId" ${context.paymentTemplates.length?'':'disabled'}>${context.paymentTemplates.map(template=>`<option value="${esc(template.id)}" ${template.id===state.paymentTemplateId?'selected':''}>${esc(template.name)}</option>`).join('')||'<option value="">No active template</option>'}</select><div class="qwf-tablewrap"><table><thead><tr><th>Milestone</th><th class="num">Percentage</th><th class="num">Amount (₹)</th></tr></thead><tbody id="payments">${paymentRows}</tbody></table></div></section></div>
+ <div class="qwf-foot"><span id="footstatus">${esc(footStatus)}</span><div class="qwf-bar"><button class="btn subtle" type="button" data-qwf-reset>Reset form</button><button class="btn primary qwf-primary" id="generate" type="button" data-qwf-generate ${canGenerate?'':'disabled'}>Generate Quotation →</button></div></div>
+ <dialog id="preview" class="qwf-dialog"><h2>Quotation preview</h2><p id="previewtext">${esc(`${state.customerName||context.lead?.customerName||'Customer'} · ${state.customerPhone||context.lead?.phone||''} · ${context.system?.systemType||''} ${context.system?.nominalCapacityKw||''} kW · ${context.structureRecord?.name||''}`)}</p><div id="previewbody">${dialogSummary}</div><p class="qwf-note">Generation saves a quotation snapshot of the selected material, GST and milestone masters and opens the customer quotation PDF.</p><div class="qwf-bar"><button class="btn subtle" type="button" data-qwf-close>Close</button><button class="btn primary qwf-primary" type="button" data-qwf-save-quotation ${canGenerate?'':'disabled'}>Save & Print quotation</button></div></dialog></div>`
+}
+async function saveMaterialMasterQuotation(){
+ const context=quotationPreviewContext(),calculation=quotationPreviewPrice(context),state=quotationPreviewState,lead=context.lead,existing=state.existingId?db.quotations.find(item=>item.id===state.existingId):null,prior=existing||state.sourceRecord;
+ if(state.existingId&&!existing)throw Error('The draft quotation no longer exists. Refresh and retry.');
+ if(existing&&normalizeQuotationStatus(existing.status)!=='Draft')throw Error('Only draft quotations can be edited. Create a revision instead.');
+ const materialIdsByBomItem=Object.fromEntries(context.rows.map(row=>[row.sourceRowId,row.material.id]));
+ const bomQuantities=Object.fromEntries(context.rows.map(row=>[row.sourceRowId,num(row.quantity)]));
+ const materials=context.rows.filter(row=>!row.omitted).map(row=>row.bomItem);
+ const chargeDefinitions=[['installation','Installation'],['otherAccessories','Other accessories'],['civilWork','Civil work'],['transportation','Transportation']];
+ const additionalCosts=chargeDefinitions.flatMap(([id,label])=>{
+  const amount=Number(state.chargeAmounts?.[id]||0),description=label;
+  return amount>0?[{description,cost:amount,sellingPrice:amount}]:[]
+ });
+ const chargeComponents=additionalCosts.map(item=>({description:item.description,quantity:1,uom:'lot',customerUnitPrice:item.sellingPrice,quotationUnitPrice:item.sellingPrice,included:false}));
+ const components=[...materials,...chargeComponents],price=calculation.price;
+ const subsidy=calculateConfiguredSubsidy(activeQuotationConfigurations('subsidyConfigurations'),context.selection,lead.category,prior?.customerState||'',today());
+ const systemProduct=`${context.template.name} · ${context.system.name} · ${context.structureRecord.name}`;
+ const lineItem={configurationPackage:true,productName:systemProduct,quantity:1,unit:'package',unitPrice:calculation.taxableValue,gstProfileId:context.gstProfile.id,gstRate:calculation.tax.effectiveRate,components};
+ const taxMode=prior?.taxMode||((db.invoiceSettings?.taxMode||'split')==='igst'?'IGST':'CGST + SGST');
+ const companyProfileSnapshot={companyName:db.workspace?.name||companyName(),...(db.workspace?.companyProfile||{})};
+ const quotationDefaults=db.workspace?.quotationDefaults||{};
+ const data={
+  leadId:lead.id,assignedTo:lead.assignedTo,customerDetailsSnapshot:{customerName:String(state.customerName||'').trim(),phone:String(state.customerPhone||'').trim()},
+  lineItems:[lineItem],solarPackageId:'',quotationTemplateId:prior?.quotationTemplateId||'',productId:'',productName:systemProduct,quantity:1,
+  unitPrice:calculation.taxableValue,taxableValue:calculation.taxableValue,gstRate:calculation.tax.effectiveRate,gstAmount:calculation.tax.taxAmount,
+  cgstAmount:taxMode==='IGST'?0:calculation.tax.taxAmount/2,sgstAmount:taxMode==='IGST'?0:calculation.tax.taxAmount/2,igstAmount:taxMode==='IGST'?calculation.tax.taxAmount:0,
+  gstBreakdown:calculation.tax.components,centralSubsidy:subsidy.amount,stateSubsidy:num(prior?.stateSubsidy),customerPayable:price,
+  effectiveInvestment:Math.max(0,price-subsidy.amount-num(prior?.stateSubsidy)),discountAmount:0,discountReason:'',
+  configurationSnapshot:{
+   pricingMode:'inventory-products',system:context.system,structure:context.structure,structureMaster:context.structureRecord,
+   structureProduct:context.structureProduct,selection:context.selection,bomTemplate:context.template,materials,additionalCosts,
+   chargeAmounts:Object.fromEntries(Object.entries(state.chargeAmounts||{}).filter(([id])=>id!=='structure')),gstProfile:context.gstProfile,tax:calculation.tax,pricing:calculation.pricing,
+   priceOverride:calculation.priceOverride,paymentTemplate:context.paymentTemplate,paymentPlan:calculation.paymentPlan,
+   materialIdsByBomItem,bomQuantities,omittedBomItemIds:[...state.omittedRowIds],optionalTouchedBomItemIds:[...state.optionalTouchedIds],
+   customStructureSpecifications:state.customSpecs||'',snapshotAt:stamp()
+  },
+  systemConfigurationId:context.system.id,panelClassification:context.system.panelClassification,phase:context.system.phase,
+  structureConfigurationId:context.structureRecord.id,supplyScope:context.structureRecord.supplyScope,
+  batteryConfiguration:batteryConfigurationForSystem(context.system),bomTemplateId:context.template.id,bomUserQuantities:bomQuantities,
+  optionalUpgradeIds:[],quoteMode:'inventory-products',paymentTemplateId:context.paymentTemplate.id,paymentPlan:calculation.paymentPlan,
+  customerState:prior?.customerState||'',taxMode,contractBasis:prior?.contractBasis||'GST exclusive',
+  initialDepositPercent:num(prior?.initialDepositPercent??20),systemType:context.system.systemType,capacityKw:context.dcCapacity,
+  price,status:calculation.priceOverride&&!businessManager()?'Pending Approval':'Draft',validUntil:existing?.validUntil||isoOffset(30),
+  notes:prior?.notes||[quotationDefaults.scopeInclusions,`Structure scope: ${context.structureRecord.name}.${state.customSpecs?` Custom specifications: ${state.customSpecs}`:''}`].filter(Boolean).join('\n'),
+  termsAndConditions:prior?.termsAndConditions||quotationDefaults.termsAndConditions||'',paymentTerms:prior?.paymentTerms||'',customerScope:prior?.customerScope||'',
+  companyScope:prior?.companyScope||'',exclusions:prior?.exclusions||'',warranty:prior?.warranty||'',bankDetails:prior?.bankDetails||'',
+  authorizedSignatory:prior?.authorizedSignatory||companyProfileSnapshot.authorizedSignatory||'',companyProfileSnapshot:prior?.companyProfileSnapshot||companyProfileSnapshot,updatedAt:stamp()
+ };
+ if(state.revisionOf)data.revisionOf=state.revisionOf;
+ if(existing){data.version=num(existing.version||1);data.createdAt=existing.createdAt;data.createdBy=existing.createdBy}
+ else{data.version=state.version||1;data.createdAt=stamp();data.createdBy=uid()}
+ const id=await writeRecord('quotations',data,state.existingId||'');
+ await syncLeadStatus(lead.id);
+ quotationPreviewState=null;
+ goPage('quotations');
+ toast(data.status==='Pending Approval'?'Quotation submitted for Business Owner approval.':'Quotation saved.');
+ if(data.status!=='Pending Approval')printQuote(id)
+}
 function progress(project){if(project&&Array.isArray(project.milestones))return Math.round(project.milestones.filter(item=>item.status==='Completed').length/INSTALLSTATUS.length*100);const stage=INSTALLSTATUS.indexOf(typeof project==='string'?project:project?.status);return Math.round((Math.max(0,stage)+1)/INSTALLSTATUS.length*100)}
 function renderInstallations(){let rows=matching(visible(db.installations),p=>[leadOf(p.leadId)?.customerName,p.installer,p.status].join(' '));return `<div class="stat-grid">${displayCard('Total projects',String(rows.length),'Confirmed installations','▧','blue')}${displayCard('Capacity booked',fmtKw(rows.reduce((s,p)=>s+num(p.capacityKw),0)),'Combined solar capacity','☀','green')}${displayCard('Commissioned',String(rows.filter(p=>p.status==='Handover').length),'Ready or delivered','✓','violet')}${displayCard('In progress',String(rows.filter(p=>p.status!=='Handover').length),'Active installation jobs','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Project delivery tracker</div><div class="panel-subtitle">Ten milestones from material procurement to customer handover</div></div>${filterBar('Search projects...',INSTALLSTATUS,'All phases')}</div>${table(['Project','Capacity','EPC / Installer','Target date','Progress','Stage','Action'],rows.map(p=>{const lead=leadOf(p.leadId);return `<tr><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(lead?.city||'')}</small><small>${phoneLink(lead?.phone)}</small></td><td>${fmtKw(p.capacityKw)}</td><td>${esc(p.installer||'Not assigned')}</td><td>${dateLabel(p.targetDate)}</td><td><span class="progress-track"><i style="width:${progress(p)}%"></i></span>${progress(p)}%</td><td>${tag(p.status)}</td><td><button class="cell-action" data-act="edit-installation" data-id="${esc(p.id)}">Update →</button></td></tr>`}).join(''))}</div>`}
 function invoicePaid(invoice){return (db.payments||[]).filter(payment=>payment.invoiceId===invoice.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),0)}
@@ -1183,7 +1797,7 @@ function nextInvoiceReceiptNumber(invoice){
 function canManageFinance(){return businessManager()||salesManager()}
 async function ensureProjectPaymentMilestones(leadId,projectId){
  const lead=leadOf(leadId),contract=contractValueForLead(leadId);if(!planHasFeature('payments')||!elevated()||!lead||contract<=0||db.paymentMilestones.some(item=>item.projectId===projectId))return;
- const settings=db.invoiceSettings||defaultInvoiceSettings(),quote=db.quotations.filter(item=>item.leadId===leadId&&item.status==='Accepted').sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0],milestones=quote?.paymentPlan?.length?quote.paymentPlan:settings.milestones||DEFAULT_PAYMENT_MILESTONES;
+ const settings=db.invoiceSettings||defaultInvoiceSettings(),quote=db.quotations.filter(item=>item.leadId===leadId&&['Accepted','Converted to Project'].includes(normalizeQuotationStatus(item.status))).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0],milestones=quote?.paymentPlan?.length?quote.paymentPlan:settings.milestones||DEFAULT_PAYMENT_MILESTONES;
  for(const [index,milestone] of milestones.entries()){
   const record={projectId,leadId,assignedTo:lead.assignedTo,name:milestone.name,trigger:milestone.trigger||milestone.name,percent:num(milestone.percent),amount:num(milestone.amount)||Math.round(contract*num(milestone.percent))/100,status:'Pending',sequence:index+1,createdAt:stamp(),createdBy:uid()};
   await writeRecord('paymentMilestones',record)
@@ -1197,15 +1811,16 @@ function renderInvoices(){
  return `<div class="stat-grid">${displayCard('Total invoiced',money(totalInvoiced),'Issued documents','₹','blue')}${displayCard('Payments received',money(collected),'Confirmed receipts','₹','green')}${displayCard('Outstanding',money(outstanding),'Issued invoices, net of credits','◷','orange')}${displayCard('Overdue',money(overdueAmount),'Past due date','!','violet')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Invoices and payment requests</div><div class="panel-subtitle">A tax invoice is independent of payment-stage requests. Issued tax invoices cannot be edited.</div></div><div class="head-actions">${canManageFinance()?'<button class="btn subtle" type="button" data-invoice-settings>Company invoice settings</button><button class="btn subtle" type="button" data-credit-note>+ Credit note</button>':''}${filterBar('Search customer or invoice...',['Draft','Issued','Partially Paid','Paid','Overdue','Cancelled'])}</div></div>${table(['Invoice','Customer / project','Type','Invoice total','Paid','Balance','Due date','Status','Actions'],rows.map(invoice=>{const status=invoiceStatus(invoice),balance=invoiceOutstanding(invoice),lead=leadOf(invoice.leadId);return `<tr><td><strong>${esc(invoice.invoiceNo||'Draft')}</strong><small>${dateLabel(invoice.issueDate||invoice.createdAt?.slice(0,10))}</small></td><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(invoice.projectId?db.installations.find(project=>project.id===invoice.projectId)?.id||'Project':'')}</small></td><td>${esc(invoice.invoiceType)}</td><td>${money(invoice.totalAmount)}</td><td>${money(invoicePaid(invoice))}</td><td><strong>${money(balance)}</strong></td><td>${dateLabel(invoice.dueDate)}</td><td>${tag(status)}</td><td><button class="cell-action" data-finance-action="print-invoice" data-id="${esc(invoice.id)}">PDF</button>${invoice.invoiceNo?`<button class="cell-action" data-finance-action="share-email" data-id="${esc(invoice.id)}">Email</button><button class="cell-action" data-finance-action="share-whatsapp" data-id="${esc(invoice.id)}">WhatsApp</button>`:''}${canManageFinance()&&status==='Draft'?`<button class="cell-action" data-finance-action="edit-invoice" data-id="${esc(invoice.id)}">Edit</button><button class="cell-action" data-finance-action="issue-invoice" data-id="${esc(invoice.id)}">Issue</button><button class="cell-action" data-finance-action="cancel-invoice" data-id="${esc(invoice.id)}">Cancel</button>`:''}${canManageFinance()&&['Issued','Partially Paid','Overdue'].includes(status)?`<button class="cell-action" data-finance-action="remind" data-id="${esc(invoice.id)}">Remind</button><button class="cell-action" data-finance-action="credit-note" data-id="${esc(invoice.id)}">Credit note</button>`:''}</td></tr>`}).join(''))}</div><div class="panel"><div class="panel-head"><div><div class="panel-title">Company billing setup</div><div class="panel-subtitle">${esc(settings.gstin||'GSTIN not configured')} · ${esc(settings.bankName||'Bank details not configured')}</div></div>${canManageFinance()?'<button class="btn subtle" type="button" data-invoice-settings>Configure</button>':''}</div><div class="info-note">Configure numbering, GSTIN, company address, bank details, payment terms and default project payment milestones. PDF uses the existing company logo. Email/WhatsApp opens a prefilled message; delivery must be completed in your mail or WhatsApp app.</div></div>`;
 }
 function renderPayments(){
- const allPayments=(visible(db.payments)||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)})),rows=matching(allPayments,payment=>[leadOf(payment.leadId)?.customerName,payment.kind,payment.status,payment.paymentMode,payment.referenceNo].join(' '));
+ const allPayments=(visible(db.payments)||[]).map(payment=>{const status=normalizePaymentStatus(payment.status),order=(db.salesOrders||[]).find(item=>item.id===payment.salesOrderId);return {...payment,status,displayStatus:payment.kind==='Booking Advance'&&status==='Promised'&&order?.status==='Advance Pending'?'Advance Pending':status}}),rows=matching(allPayments,payment=>[leadOf(payment.leadId)?.customerName,payment.kind,payment.displayStatus,payment.paymentMode,payment.referenceNo].join(' '));
  const verified=allPayments.filter(payment=>payment.status==='Verified').reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount||0)),0),promised=allPayments.filter(payment=>payment.status==='Promised').reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount||0)),0),expected=(visible(db.invoices||[])).filter(invoice=>['Issued','Partially Paid','Overdue'].includes(invoiceStatus(invoice))).reduce((sum,invoice)=>sum+invoiceOutstanding(invoice),0),milestones=matching(visible(db.paymentMilestones||[]),item=>[leadOf(item.leadId)?.customerName,item.name,item.status].join(' '));
- return `<div class="stat-grid">${displayCard('Payments received',money(verified),'Confirmed receipts','₹','green')}${displayCard('Expected collections',money(expected),'Outstanding issued invoices','◷','orange')}${displayCard('Promised payments',money(promised),'Awaiting confirmation','▣','violet')}${displayCard('Recorded payments',String(rows.length),'All payment modes','✓','blue')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Payments</div><div class="panel-subtitle">Confirm payments to recalculate invoice balances and produce receipts.</div></div>${filterBar('Search customer, method or reference...',['Promised','Verified','Cancelled'])}</div>${table(['Customer','Invoice / milestone','Amount received','Mode / reference','Payment date','Verified by','Status','Actions'],rows.map(payment=>`<tr><td><strong>${esc(leadOf(payment.leadId)?.customerName||'—')}</strong></td><td>${esc(payment.invoiceNo||payment.kind||'Payment')}<small>${esc(payment.invoiceId?db.invoices.find(invoice=>invoice.id===payment.invoiceId)?.invoiceNo||'Invoice':payment.referenceNo||'')}</small></td><td><strong>${money(payment.totalAmount??num(payment.amount)+num(payment.gstAmount))}</strong></td><td>${esc(payment.paymentMode||'—')}<small>${esc(payment.referenceNo||'')}</small></td><td>${dateLabel(payment.paymentDate||payment.dueDate)}</td><td>${esc(payment.verifiedBy?personOf(payment.verifiedBy):'—')}</td><td>${tag(payment.status)}</td><td>${payment.receiptId?`<button class="cell-action" data-finance-action="print-receipt" data-id="${esc(payment.receiptId)}">Receipt</button>`:''}${payment.status==='Promised'?`<button class="cell-action" data-act="edit-payment" data-id="${esc(payment.id)}">Confirm / edit</button>`:''}</td></tr>`).join(''))}<p class="privacy">Only confirmed payments count toward invoice balances and project release/completion checks. Bank/payment gateway confirmation must be verified by an authorized manager.</p></div><div class="panel"><div class="panel-head"><div><div class="panel-title">Project payment milestones</div><div class="panel-subtitle">Company-configured percentages apply to newly created projects.</div></div></div>${table(['Customer / project','Milestone','Trigger','Contract share','Paid','Balance','Status','Action'],milestones.map(item=>{const paid=db.payments.filter(payment=>payment.milestoneId===item.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??payment.amount),0),balance=Math.max(0,num(item.amount)-paid);return `<tr><td><strong>${esc(leadOf(item.leadId)?.customerName||'—')}</strong><small>${esc(item.projectId||'')}</small></td><td>${esc(item.name)} · ${num(item.percent)}%</td><td>${esc(item.trigger)}</td><td>${money(item.amount)}</td><td>${money(paid)}</td><td>${money(balance)}</td><td>${tag(balance===0?'Paid':paid?'Partially Paid':'Pending')}</td><td>${balance>0?`<button class="cell-action" data-milestone-payment="${esc(item.id)}">Record payment</button>`:'—'}</td></tr>`}).join(''))}</div>`;
+ return `<div class="stat-grid">${displayCard('Payments received',money(verified),'Confirmed receipts','₹','green')}${displayCard('Expected collections',money(expected),'Outstanding issued invoices','◷','orange')}${displayCard('Promised payments',money(promised),'Awaiting confirmation','▣','violet')}${displayCard('Recorded payments',String(rows.length),'All payment modes','✓','blue')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Payments</div><div class="panel-subtitle">Confirm payments to recalculate invoice balances and produce receipts.</div></div>${filterBar('Search customer, method or reference...',['Advance Pending','Promised','Verified','Cancelled'])}</div>${table(['Customer','Invoice / milestone','Amount received','Mode / reference','Payment date','Verified by','Status','Actions'],rows.map(payment=>`<tr><td><strong>${esc(leadOf(payment.leadId)?.customerName||'—')}</strong></td><td>${esc(payment.invoiceNo||payment.kind||'Payment')}<small>${esc(payment.invoiceId?db.invoices.find(invoice=>invoice.id===payment.invoiceId)?.invoiceNo||'Invoice':payment.referenceNo||'')}</small></td><td><strong>${money(payment.totalAmount??num(payment.amount)+num(payment.gstAmount))}</strong></td><td>${esc(payment.paymentMode||'—')}<small>${esc(payment.referenceNo||'')}</small></td><td>${dateLabel(payment.paymentDate||payment.dueDate)}</td><td>${esc(payment.verifiedBy?personOf(payment.verifiedBy):'—')}</td><td>${tag(payment.displayStatus)}</td><td>${payment.receiptId?`<button class="cell-action" data-finance-action="print-receipt" data-id="${esc(payment.receiptId)}">Receipt</button>`:''}${payment.status==='Promised'?`<button class="cell-action" data-act="edit-payment" data-id="${esc(payment.id)}">Confirm / edit</button>`:''}</td></tr>`).join(''))}<p class="privacy">Only confirmed payments count toward invoice balances and project release/completion checks. Bank/payment gateway confirmation must be verified by an authorized manager.</p></div><div class="panel"><div class="panel-head"><div><div class="panel-title">Project payment milestones</div><div class="panel-subtitle">Company-configured percentages apply to newly created projects.</div></div></div>${table(['Customer / project','Milestone','Trigger','Contract share','Paid','Balance','Status','Action'],milestones.map(item=>{const paid=db.payments.filter(payment=>payment.milestoneId===item.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??payment.amount),0),balance=Math.max(0,num(item.amount)-paid);return `<tr><td><strong>${esc(leadOf(item.leadId)?.customerName||'—')}</strong><small>${esc(item.projectId||'')}</small></td><td>${esc(item.name)} · ${num(item.percent)}%</td><td>${esc(item.trigger)}</td><td>${money(item.amount)}</td><td>${money(paid)}</td><td>${money(balance)}</td><td>${tag(balance===0?'Paid':paid?'Partially Paid':'Pending')}</td><td>${balance>0?`<button class="cell-action" data-milestone-payment="${esc(item.id)}">Record payment</button>`:'—'}</td></tr>`}).join(''))}</div>`;
 }
 function featureRows(col,kind,heading,subheading,columns,searchOf){
  const rows=matching(visible(db[col]),item=>[leadOf(item.leadId)?.customerName||'',searchOf(item),personOf(item.assignedTo)].join(' '));
  return `<div class="panel"><div class="table-top"><div><div class="panel-title">${heading} <span class="muted-small">(${rows.length})</span></div><div class="panel-subtitle">${subheading}</div></div>${filterBar('Search records...',col==='inventory'?[]:statusOptions(col))}</div>${table([...columns.map(c=>c.label),'Action'],rows.map(item=>`<tr>${columns.map(c=>`<td>${c.render?c.render(item):esc(item[c.key]||'—')}</td>`).join('')}<td>${kind==='inventory'?`<button class="cell-action" data-stock-item="${esc(item.id)}">Issue / receive</button>`:''}<button class="cell-action" data-act="edit-${kind}" data-id="${esc(item.id)}">Update</button></td></tr>`).join(''))}</div>`;
 }
 function statusOptions(col){return ({surveys:SURVEY_STAGES,subsidies:SUBSIDY_STAGES,loans:LOAN_STAGES,amcs:['Active','Expired','Cancelled'],serviceTickets:TICKET_STATUSES})[col]||[]}
+function panelsRequiredForProduct(product){const solarCapacityKw=num(product.solarCapacityKw),panelCapacityWp=num(product.panelCapacityWp);return solarCapacityKw>0&&panelCapacityWp>0?Math.ceil(solarCapacityKw*1000/panelCapacityWp):null}
 function renderFeaturePage(page){
  if(page==='surveys'){
   const rows=visible(db.surveys),pending=rows.filter(x=>x.status!=='Completed').length;
@@ -1221,7 +1836,22 @@ function renderFeaturePage(page){
  if(page==='inventory'){
   const rows=db.inventory,low=rows.filter(x=>num(x.quantity)<=num(x.lowStockAt)).length;
   const movementRows=visible(db.stockMovements).slice().sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
-  return `<div class="stat-grid">${displayCard('Catalog items',String(rows.length),'Products and BOS','▤','blue')}${displayCard('Low stock',String(low),'At or below reorder level','!','orange')}${displayCard('Stock value',money(rows.reduce((sum,x)=>sum+num(x.quantity)*num(x.unitRate),0)),'Indicative value before GST','₹','green')}${displayCard('Product types',String(new Set(rows.map(x=>x.category)).size),'Panels, inverters and BOS','⌂','violet')}</div>${canManageInventory()?'<div class="panel-head"><div class="info-note">Product rates and GST are defaults used when preparing quotations. Every stock change is recorded against an optional project.</div></div>':''}${featureRows('inventory','inventory','Product catalog & stock','Brand, unit rate, GST and stock on hand',['Product','Category','Brand','Unit rate','GST','Stock','Status'].map((h,i)=>({label:h,key:['name','category','brand','unitRate','gstRate','quantity','status'][i],render:i===3?x=>money(x.unitRate):i===4?x=>`${num(x.gstRate)}%`:i===5?x=>`${num(x.quantity)} ${esc(x.unit||'units')}`:i===6?x=>num(x.quantity)<=num(x.lowStockAt)?tag('Low stock'):tag('In stock'):undefined})),x=>[x.name,x.category,x.brand].join(' '))}<div class="panel"><div class="panel-head"><div><div class="panel-title">Stock movements</div><div class="panel-subtitle">Materials received or issued to projects</div></div></div>${table(['Product','Movement','Quantity','Project','Date'],movementRows.map(x=>`<tr><td>${esc(x.productName)}</td><td>${tag(x.direction==='issue'?'Issued':'Received')}</td><td>${num(x.quantity)} ${esc(x.unit||'units')}</td><td>${esc(leadOf(x.leadId)?.customerName||'—')}</td><td>${dateLabel(x.movementDate)}</td></tr>`).join(''))}</div>`;
+  const productColumns=[
+   {label:'Index',key:'index',render:item=>String(rows.indexOf(item)+1)},
+   {label:'Product',key:'name'},
+   {label:'Category',key:'category'},
+   {label:'Brand',key:'brand'},
+   {label:'UOM',key:'unit'},
+   {label:'Quantity',key:'quantityPerSystem',render:item=>num(item.quantityPerSystem)>0?String(num(item.quantityPerSystem)):'—'},
+   {label:'Price Slabs',key:'priceSlabs',render:item=>Array.isArray(item.priceSlabs)&&item.priceSlabs.length
+    ?esc(item.priceSlabs.map(slab=>`${slab.minimumQuantity}-${slab.maximumQuantity}: ₹${slab.pricePerKw}/kW`).join('; '))
+    :'—'},
+   {label:'Panel capacity',key:'panelCapacityWp',render:item=>num(item.panelCapacityWp)>0?`${num(item.panelCapacityWp)} Wp`:'—'},
+   {label:'Panel classification',key:'panelClassification',render:item=>item.panelClassification||'—'},
+   {label:'Default Unit rate',key:'unitRate',render:item=>money(item.unitRate)},
+   {label:'Stock',key:'quantity',render:item=>`${num(item.quantity)} ${esc(item.unit||'units')}`},
+  ];
+  return `<div class="stat-grid">${displayCard('Catalog items',String(rows.length),'Products and BOS','▤','blue')}${displayCard('Low stock',String(low),'At or below reorder level','!','orange')}${displayCard('Stock value',money(rows.reduce((sum,x)=>sum+num(x.quantity)*num(x.unitRate),0)),'Indicative value before GST','₹','green')}${displayCard('Product types',String(new Set(rows.map(x=>x.category)).size),'Panels, inverters and BOS','⌂','violet')}</div>${canManageInventory()?'<div class="panel-head"><div class="info-note">Quantity is the default amount per system; Stock is on-hand inventory. Panel and structure price slabs use minimum/maximum quantity and price per kW.</div></div>':''}${featureRows('inventory','inventory','Product catalog & stock','Spreadsheet product list, default rates and stock',productColumns,x=>[x.name,x.category,x.brand,x.unit,x.quantityPerSystem,x.panelCapacityWp,x.panelClassification].join(' '))}<div class="panel"><div class="panel-head"><div><div class="panel-title">Stock movements</div><div class="panel-subtitle">Materials received or issued to projects</div></div></div>${table(['Product','Movement','Quantity','Project','Date'],movementRows.map(x=>`<tr><td>${esc(x.productName)}</td><td>${tag(x.direction==='issue'?'Issued':'Received')}</td><td>${num(x.quantity)} ${esc(x.unit||'units')}</td><td>${esc(leadOf(x.leadId)?.customerName||'—')}</td><td>${dateLabel(x.movementDate)}</td></tr>`).join(''))}</div>`;
  }
  if(page==='afterSales'){
   const expiring=visible(db.amcs).filter(x=>x.status==='Active'&&x.expiryDate&&x.expiryDate<=isoOffset(30)).length,open=visible(db.serviceTickets).filter(x=>!['Resolved','Closed'].includes(x.status)).length;
@@ -1242,6 +1872,7 @@ function renderReports(){
 }
 function featureFieldMarkup(field,record){
  const value=record[field.name]??field.default??'';
+ if(field.type==='priceSlabs')return inventoryPriceSlabsEditor(record);
  if(field.type==='select')return select(field.name,field.label,field.options,value||field.default||field.options[0],field.required!==false);
  if(field.type==='textarea')return textarea(field.name,field.label,Array.isArray(value)?value.join('\n'):value);
  return input(field.name,field.label,value,field.type||'text',field.required===true,field.extra||'');
@@ -1250,7 +1881,7 @@ const FEATURE_FORMS={
  survey:{collection:'surveys',label:'Site survey',lead:true,fields:[{name:'surveyDate',label:'Survey date',type:'date',default:today(),required:true},{name:'status',label:'Survey status',type:'select',options:[...SURVEY_STAGES,'Closed'],default:'Scheduled'},{name:'roofArea',label:'Usable roof area (sq. ft.)',type:'number',extra:'min="0" step="1"'},{name:'shading',label:'Shading',type:'select',options:['None','Light','Moderate','Heavy'],default:'None'},{name:'discom',label:'DISCOM / utility'},{name:'connectionPhase',label:'Connection',type:'select',options:['Single phase','Three phase','Not confirmed'],default:'Not confirmed'},{name:'photoLinks',label:'Site photo links (one URL per line)',type:'textarea'},{name:'notes',label:'Technician notes',type:'textarea'}]},
  subsidy:{collection:'subsidies',label:'Subsidy application',lead:true,fields:[{name:'applicationNo',label:'PM Surya Ghar application number'},{name:'status',label:'Application stage',type:'select',options:SUBSIDY_STAGES,default:'Registration'},{name:'capacityKw',label:'Eligible capacity (kWp)',type:'number',extra:'min="0" step="0.1"'},{name:'amount',label:'Expected subsidy (₹)',type:'number',extra:'min="0" step="1"'},{name:'applicationDate',label:'Registration / application date',type:'date',default:today()},{name:'approvedDate',label:'Approval date',type:'date'},{name:'disbursedDate',label:'Disbursement date',type:'date'},{name:'notes',label:'Documents / next action',type:'textarea'}]},
  loan:{collection:'loans',label:'Solar loan',lead:true,fields:[{name:'bank',label:'Lender / bank',required:true},{name:'applicationNo',label:'Application number'},{name:'amount',label:'Requested amount (₹)',type:'number',extra:'min="0" step="1"'},{name:'status',label:'Loan status',type:'select',options:LOAN_STAGES,default:'Application'},{name:'appliedOn',label:'Application date',type:'date',default:today()},{name:'sanctionedOn',label:'Sanction date',type:'date'},{name:'disbursedOn',label:'Disbursement date',type:'date'},{name:'trancheTrigger',label:'Release trigger / conditions',type:'textarea'},{name:'trancheAmount',label:'Current approved tranche (₹)',type:'number',extra:'min="0" step="1"'},{name:'advanceExceptionApproved',label:'Bank advance-release exception approved?',type:'select',options:['No','Yes'],default:'No'},{name:'notes',label:'Notes',type:'textarea'}]},
- inventory:{collection:'inventory',label:'Catalog product',lead:false,fields:[{name:'name',label:'Product name',required:true},{name:'category',label:'Category',type:'select',options:['Solar Panel','Inverter','Battery','Structure','Balance of System','Service','Other'],default:'Solar Panel'},{name:'brand',label:'Brand'},{name:'unit',label:'Unit',type:'select',options:['piece','set','meter','watt','kW','lot'],default:'piece'},{name:'quantity',label:'Stock quantity',type:'number',extra:'min="0" step="0.01"',required:true},{name:'lowStockAt',label:'Reorder threshold',type:'number',extra:'min="0" step="0.01"'},{name:'unitRate',label:'Unit rate before GST (₹)',type:'number',extra:'min="0" step="0.01"',required:true},{name:'gstRate',label:'GST rate (%)',type:'select',options:[String(DEFAULT_GST_RATE)],default:String(DEFAULT_GST_RATE)},{name:'notes',label:'Stock notes',type:'textarea'}]},
+ inventory:{collection:'inventory',label:'Catalog product',lead:false,fields:[{name:'name',label:'Product name',required:true},{name:'category',label:'Category',type:'select',options:['Solar Panel','Inverter','Battery','Structure','Balance of System','Service','Other'],default:'Solar Panel'},{name:'brand',label:'Brand'},{name:'unit',label:'UOM',type:'select',options:['piece','set','Nos.','meter','watt','kW','lot'],default:'piece'},{name:'quantityPerSystem',label:'Quantity per system',type:'number',extra:'min="0" step="0.01"'},{name:'priceSlabs',label:'Price slabs',type:'priceSlabs'},{name:'panelCapacityWp',label:'Panel capacity (Wp)',type:'number',extra:'min="0" step="1"'},{name:'panelClassification',label:'Panel classification',type:'select',options:['','DCR','NDCR'],required:false},{name:'unitRate',label:'Default unit rate before GST (₹)',type:'number',extra:'min="0" step="0.01"',required:true},{name:'quantity',label:'Stock',type:'number',extra:'min="0" step="0.01"',required:true},{name:'lowStockAt',label:'Reorder threshold',type:'number',extra:'min="0" step="0.01"'},{name:'gstRate',label:'GST rate (%)',type:'select',options:[String(DEFAULT_GST_RATE)],default:String(DEFAULT_GST_RATE)},{name:'notes',label:'Stock notes',type:'textarea'}]},
  amc:{collection:'amcs',label:'AMC contract',lead:true,fields:[{name:'contractNo',label:'Contract number'},{name:'scope',label:'Coverage / service scope',required:true},{name:'startDate',label:'Start date',type:'date',default:today()},{name:'expiryDate',label:'Expiry date',type:'date',required:true},{name:'annualValue',label:'Annual value (₹)',type:'number',extra:'min="0" step="1"'},{name:'status',label:'Contract status',type:'select',options:['Active','Expired','Cancelled'],default:'Active'},{name:'notes',label:'Renewal / service notes',type:'textarea'}]},
  serviceTicket:{collection:'serviceTickets',label:'Service ticket',lead:true,fields:[{name:'ticketNo',label:'Ticket number'},{name:'ticketType',label:'Issue type',type:'select',options:['Inverter fault','Panel output','Wiring','Net meter','Monitoring','Other'],default:'Inverter fault'},{name:'priority',label:'Priority',type:'select',options:['Normal','High','Urgent'],default:'Normal'},{name:'openedOn',label:'Opened on',type:'date',default:today()},{name:'dueDate',label:'Target resolution',type:'date'},{name:'status',label:'Ticket status',type:'select',options:TICKET_STATUSES,default:'Open'},{name:'notes',label:'Issue and resolution notes',type:'textarea'}]}
 };
@@ -1262,7 +1893,11 @@ function openFeatureRecord(kind,existing){
  const record=existing||{},fields=`${config.lead?(existing?`<div class="full"><strong>${esc(leadOf(record.leadId)?.customerName||'')}</strong></div>`:formLead()):''}${config.fields.map(field=>featureFieldMarkup(field,record)).join('')}`;
  openModal(existing?`Update ${config.label}`:`Add ${config.label}`,config.lead?'Record details linked to the customer project':'Shared product, rate and stock details',fields,async values=>{
   const data={...values};
-  for(const field of config.fields)if(field.type==='number'||['gstRate'].includes(field.name))data[field.name]=num(data[field.name]);
+  for(const field of config.fields){
+   if(field.type==='priceSlabs'){
+    try{data[field.name]=JSON.parse(data[field.name]||'[]')}catch{throw Error('Price slabs must contain valid rows.')}
+   }else if(field.type==='number'||['gstRate'].includes(field.name))data[field.name]=num(data[field.name]);
+  }
   if(kind==='survey')data.photoLinks=String(data.photoLinks||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(config.lead){const leadId=existing?.leadId||values.leadId,lead=leadOf(leadId);if(!lead)throw Error('Select a valid customer lead.');if(terminalLeadStage(lead.stage))throw Error('Terminal Lost or Junk leads cannot have new child activity.');data.leadId=leadId;data.assignedTo=lead.assignedTo}
   else{data.assignedTo=existing?.assignedTo||uid();if(kind==='inventory')data.shared=true}
@@ -1272,13 +1907,25 @@ function openFeatureRecord(kind,existing){
    if(data.advanceExceptionApproved==='Yes'&&!businessManager())throw Error('Only the Business Owner can approve a bank advance-release exception.');
    if(data.status==='Disbursed')data.advanceReleaseEvidence=data.trancheTrigger||'';data.advanceApprovedBy=data.advanceExceptionApproved==='Yes'?uid():existing?.advanceApprovedBy||'';data.advanceApprovedAt=data.advanceExceptionApproved==='Yes'?stamp():existing?.advanceApprovedAt||'';
   }
-  if(data.quantity<0||data.amount<0||data.unitRate<0)throw Error('Amounts and quantities must not be negative.');
+  if(kind==='inventory'){
+   if(!Array.isArray(data.priceSlabs))throw Error('Price slabs must be a list.');
+   if(data.priceSlabs.length&&!['Solar Panel','Structure'].includes(data.category))throw Error('Price slabs are supported only for solar panels and mounting structures.');
+   data.priceSlabs=data.priceSlabs.slice().sort((a,b)=>num(a.minimumQuantity)-num(b.minimumQuantity));
+   for(let index=0;index<data.priceSlabs.length;index++){
+    const slab=data.priceSlabs[index];
+    if(num(slab.minimumQuantity)<=0||num(slab.maximumQuantity)<num(slab.minimumQuantity)||num(slab.pricePerKw)<=0
+      ||index&&num(slab.minimumQuantity)<=num(data.priceSlabs[index-1].maximumQuantity))
+     throw Error('Price slabs need positive, non-overlapping quantity ranges and a positive price per kW.');
+   }
+  }
+  if(data.quantity<0||data.quantityPerSystem<0||data.amount<0||data.unitRate<0)throw Error('Amounts and quantities must not be negative.');
   data.updatedAt=stamp();if(!existing){data.createdAt=stamp();data.createdBy=uid()}
   const savedId=await writeRecord(config.collection,data,existing?.id);if(kind==='inventory')await syncCatalogFromInventory({...data,id:savedId});
   if(kind==='survey')await syncLeadStatus(data.leadId);
- },existing&&HISTORY_TYPES[config.collection]?{recordType:HISTORY_TYPES[config.collection],recordId:existing.id}:null)
+ },existing&&HISTORY_TYPES[config.collection]?{recordType:HISTORY_TYPES[config.collection],recordId:existing.id}:null);
+ if(kind==='inventory')bindInventoryPriceSlabEditor($('#modal-root'),Array.isArray(record.priceSlabs)?record.priceSlabs:[])
 }
-function openCatalogItem(existing){if(!businessManager()){toast('Only the Business Manager can manage the shared product catalog.',true);return}const item=existing||{};openModal(existing?'Update catalog product':'Add catalog product','Shared quotation products are available on every plan. Inventory and stock are available on Business and Growth plans.',`${input('name','Product name',item.name||'','text',true)}${input('category','Category',item.category||'Solar Panel','text',true)}${input('brand','Brand',item.brand||'','text')}${input('unit','Unit',item.unit||'piece','text',true)}${input('unitRate','Unit rate before GST (₹)',item.unitRate??'','number',true,'min="0" step="0.01"')}${select('gstRate','GST rate (%)',[String(DEFAULT_GST_RATE)],String(DEFAULT_GST_RATE))}`,async values=>{const data={...values,unitRate:num(values.unitRate),gstRate:num(values.gstRate),tenantId:tenantId(),updatedAt:stamp()};if(!existing){data.createdAt=stamp();data.createdBy=uid()}await writeRecord('catalog',data,existing?.id)})}
+function openCatalogItem(existing){if(!businessManager()){toast('Only the Business Manager can manage the shared product catalog.',true);return}const item=existing||{};openModal(existing?'Update catalog product':'Add catalog product','Enter UOM and quantity per installed system. Stock quantity is managed separately in Inventory.',`${input('name','Product name',item.name||'','text',true)}${input('panelCapacityWp','Panel capacity (Wp)',item.panelCapacityWp??'','number',false,'min="0" step="1"')}${select('panelClassification','Panel classification',['','DCR','NDCR'],item.panelClassification||'',false)}${input('category','Category',item.category||'Solar Panel','text',true)}${input('brand','Brand',item.brand||'','text')}${input('unit','Unit of measure (UOM)',item.unit||'piece','text',true)}${input('quantityPerSystem','Quantity per system',item.quantityPerSystem??'','number',false,'min="0" step="0.01"')}${input('unitRate','Unit rate before GST (₹)',item.unitRate??'','number',true,'min="0" step="0.01"')}${select('gstRate','GST rate (%)',[String(DEFAULT_GST_RATE)],String(DEFAULT_GST_RATE))}`,async values=>{const data={...values,panelCapacityWp:num(values.panelCapacityWp),panelClassification:values.panelClassification||'',quantityPerSystem:num(values.quantityPerSystem),unitRate:num(values.unitRate),gstRate:num(values.gstRate),tenantId:tenantId(),updatedAt:stamp()};if(!existing){data.createdAt=stamp();data.createdBy=uid()}await writeRecord('catalog',data,existing?.id)})}
 function openStockMovement(product){
  if(!planHasFeature('stockMovements')){toast(`${workspacePlan().name} does not include stock movements.`,true);return}
  if(!canManageInventory()){toast('Only workspace managers can change shared inventory.',true);return}
@@ -1306,7 +1953,10 @@ function renderTeam(team){
  const memberTable=members=>table(['Employee','Login email','Role',activityLabel,'Status','Action'],members.map(user=>`<tr><td>${userChip(user.id)}</td><td>${esc(user.email||'—')}</td><td>${esc(roleLabel(user.role))}</td><td>${team==='sales'?db.leads.filter(lead=>lead.assignedTo===user.id).length:db.installations.filter(project=>project.assignedTo===user.id).length}</td><td>${user.active?tag('Active'):tag('Inactive')}</td><td>${rowAction(user)}</td></tr>`).join(''));
  return `<div class="panel"><div class="table-top"><div><div class="panel-title">${memberLabel} <span class="muted-small">(${activeMembers.length} active${inactiveMembers.length?`, ${inactiveMembers.length} inactive hidden`:''})</span></div><div class="panel-subtitle">${superAdmin()?'Manage every provisioned user in the selected company.':canManage?'Provision login accounts in Firebase Authentication first.':'View-only roster.'} ${seatUsage}</div></div></div>${memberTable(activeMembers)}${inactiveMembers.length?`<details class="inactive-team-members"><summary>Show ${inactiveMembers.length} inactive account${inactiveMembers.length===1?'':'s'}</summary>${memberTable(inactiveMembers)}</details>`:''}<div class="panel-head"><div class="info-note" style="width:100%">${notice}${roleLimitNotice}${overLimit?` ${activeUsers} active users exceed this plan's ${planSeatLabel()} limit; deactivate accounts before adding or reactivating users.`:''}</div></div></div>`
 }
-function renderProfile(){const authUser=fb.auth?.currentUser,providers=authUser?.providerData?.map(p=>p.providerId)||[];const signInMethod=isDemo?'Demo account':providers.includes('google.com')?'Google':providers.includes('password')?'Email and password':'Firebase Authentication';const email=currentUser.email||authUser?.email||'—';const rows=[['Name',currentUser.name||'Team member'],['Email',email],['Company',companyName()],['Role',roleLabel(currentUser.role)],['Sign-in method',signInMethod],['Account ID',isDemo?'Demo account':uid()]];return `<div class="panel settings-card"><h3>${esc(currentUser.name||'My profile')}</h3><p>Account details for your ${esc(companyName())} workspace.</p><div class="divider"></div>${table(['Profile detail','Value'],rows.map(([label,value])=>`<tr><td><strong>${esc(label)}</strong></td><td>${esc(value)}</td></tr>`).join(''))}</div>`}
+function renderProfile(){
+ const authUser=fb.auth?.currentUser,providers=authUser?.providerData?.map(p=>p.providerId)||[],signInMethod=isDemo?'Demo account':providers.includes('google.com')?'Google':providers.includes('password')?'Email and password':'Firebase Authentication',email=currentUser.email||authUser?.email||'—',rows=[['Name',currentUser.name||'Team member'],['Email',email],['Company',companyName()],['Role',roleLabel(currentUser.role)],['Sign-in method',signInMethod],['Account ID',isDemo?'Demo account':uid()]],profile=db.workspace?.companyProfile||{},defaults=db.workspace?.quotationDefaults||{},canManage=canManageCompanyProfile();
+ const companyForm=canManage?`<div class="divider"></div><h3>Company profile</h3><p>These details appear on new quotations. The company name is also shown throughout your workspace.</p><div class="form-grid">${input('companyName','Company name',db.workspace?.name||companyName(),'text',true,'maxlength="120"')}${input('companyAddress','Business address',profile.address||'','text',false,'maxlength="500"')}${input('companyPhone','Company phone',profile.phone||'','tel',false,'maxlength="40"')}${input('companyEmail','Company email',profile.email||'','email',false,'maxlength="160"')}${input('companyGstin','GSTIN',profile.gstin||'','text',false,'maxlength="30"')}${input('companySignatory','Authorized signatory',profile.authorizedSignatory||'','text',false,'maxlength="120"')}<div class="full"><label for="scopeInclusions">Default scope / inclusions</label><textarea id="scopeInclusions" name="scopeInclusions" maxlength="10000">${esc(defaults.scopeInclusions||'')}</textarea></div><div class="full"><label for="companyTerms">Default terms and conditions</label><textarea id="companyTerms" name="companyTerms" maxlength="10000">${esc(defaults.termsAndConditions||'')}</textarea></div></div><button class="btn primary" type="button" data-save-company-profile>Save company profile</button>`:`<div class="divider"></div><h3>Company profile</h3>${table(['Company detail','Value'],[['Address',profile.address],['Phone',profile.phone],['Email',profile.email],['GSTIN',profile.gstin],['Authorized signatory',profile.authorizedSignatory]].map(([label,value])=>`<tr><td><strong>${esc(label)}</strong></td><td>${esc(value||'—')}</td></tr>`).join(''))}<h3>Default quotation text</h3><p><strong>Scope / inclusions:</strong><br>${esc(defaults.scopeInclusions||'—')}</p><p><strong>Terms and conditions:</strong><br>${esc(defaults.termsAndConditions||'—')}</p>`;return `<div class="panel settings-card"><h3>${esc(currentUser.name||'My profile')}</h3><p>Account details for your ${esc(companyName())} workspace.</p><div class="divider"></div>${table(['Profile detail','Value'],rows.map(([label,value])=>`<tr><td><strong>${esc(label)}</strong></td><td>${esc(value)}</td></tr>`).join(''))}${companyForm}</div>`
+}
 function chooseDemoPlan(planId){const plan=PLAN_LIMITS[planId];if(!isDemo||!plan){toast('Choose a valid plan from the demo portal.',true);return}const changes=applyDemoPlan(planId),seatNote=planSeatChangeNote(changes,plan.seats);showApp();toast(`${plan.name} demo preview selected.${seatNote} No payment or live subscription is created.`)}
 function renderDemoPlanChooser(){const currentPlan=normalizePlanId(db.workspace?.plan);return `<span class="demo-plan-chooser-label">Try a plan</span><div class="demo-plan-quick-options">${Object.entries(PLAN_LIMITS).map(([id,plan])=>`<button class="demo-plan-quick-option ${id===currentPlan?'selected':''}" type="button" data-demo-plan="${id}" aria-pressed="${id===currentPlan}"><strong>${esc(plan.name)}</strong><span>${money(plan.monthlyPrice)} / month${plan.annualPrice?` · ${money(plan.annualPrice)} / year`:''}</span></button>`).join('')}</div>`}
 function renderSubscription(){const planId=normalizePlanId(db.workspace?.plan),activeUsers=num(db.workspace?.activeUserCount),seatLimit=planSeatLimit(),overLimit=activeUsers>seatLimit,planCards=isDemo?`<div class="demo-plan-grid">${Object.entries(PLAN_LIMITS).map(([id,plan])=>`<article class="demo-plan-card ${id===planId?'selected':''}"><h4>${esc(plan.name)}</h4><div class="demo-plan-price"><strong>${money(plan.monthlyPrice)}</strong><span>/ month</span></div><p class="demo-plan-annual">${plan.annualPrice?`${money(plan.annualPrice)} / year`:'Self-service · no annual fee'}</p><p class="demo-plan-seats">${planSeatDescription(id)}</p><ul>${plan.features.map(feature=>`<li>${esc(PLAN_FEATURE_LABELS[feature]||feature)}</li>`).join('')}</ul><button class="btn ${id===planId?'subtle':'primary'}" type="button" data-demo-plan="${id}" ${id===planId?'disabled':''}>${id===planId?'Current plan':`Try ${esc(plan.name)}`}</button></article>`).join('')}</div>`:'';return `<div class="panel settings-card ${isDemo?'demo-subscription':''}"><h3>${esc(companyName())} — ${isDemo?'demo preview':'live company portal'}</h3><p>${isDemo?'Explore each plan with sample data. Your choice is saved only in this browser; no payment or live subscription is created.':'Your team signs in through Firebase Authentication and shares data via Cloud Firestore.'}</p><div class="divider"></div><h3>Company subscription</h3><p>Current plan: <strong>${esc(workspacePlan().name)}</strong> · ${activeUsers} active users · ${planSeatDescription(planId)}.</p>${overLimit?`<div class="info-note">${activeUsers} active users exceed this plan's ${planSeatLabelFor(seatLimit)} total allocation. Deactivate accounts before adding or reactivating users.</div>`:''}${isDemo?`<h3 class="demo-plans-heading">Choose a plan to preview</h3>${planCards}<p class="demo-plan-note">Prices match the published plans and exclude GST. Downgrades deactivate users beyond each role allocation; upgrades reactivate previously plan-disabled accounts when a role slot is available. Manually disabled accounts remain disabled.</p>`:'<div class="info-note">Subscription details are read-only. Contact a Super Admin to change your plan or account status.</div>'}</div>`}
@@ -1321,7 +1971,7 @@ function globalSearchMatches(query){
  const sources=[
   {type:'lead',label:'Lead',page:'leads',collection:'leads',rows:visible(db.leads),title:r=>r.customerName,detail:r=>`${r.phone||'No phone'} · ${r.city||'No city'} · ${r.stage}`,text:r=>[r.id,r.customerName,r.phone,r.city,r.category,r.stage,r.source,r.notes,r.capacityKw].join(' ')},
   {type:'followup',label:'Follow-up',page:'followups',collection:'followups',rows:visible(db.followups),title:r=>leadOf(r.leadId)?.customerName||'Follow-up',detail:r=>`${r.type} · ${dateLabel(r.dueDate)} · ${r.status}`,text:r=>[r.id,leadOf(r.leadId)?.customerName,r.type,r.dueDate,r.status,r.notes].join(' ')},
-  {type:'quotation',label:'Quotation',page:'quotations',collection:'quotations',rows:visible(db.quotations),title:r=>leadOf(r.leadId)?.customerName||r.id,detail:r=>`${r.systemType} · ${r.status} · ${money(r.price)}`,text:r=>[r.id,leadOf(r.leadId)?.customerName,r.systemType,r.status,r.notes,r.price,r.capacityKw].join(' ')},
+  {type:'quotation',label:'Quotation',page:'quotations',collection:'quotations',rows:visible(db.quotations),title:r=>`${quotationReference(r)} · ${leadOf(r.leadId)?.customerName||'Customer'}`,detail:r=>`${r.systemType} · ${r.status} · ${money(r.price)}`,text:r=>[quotationReference(r),r.id,leadOf(r.leadId)?.customerName,r.systemType,r.status,r.notes,r.price,r.capacityKw].join(' ')},
   {type:'installation',label:'Installation',page:'installations',collection:'installations',rows:visible(db.installations),title:r=>leadOf(r.leadId)?.customerName||'Installation',detail:r=>`${r.status} · ${r.installer||'No installer'} · ${dateLabel(r.targetDate)}`,text:r=>[r.id,leadOf(r.leadId)?.customerName,leadOf(r.leadId)?.city,r.status,r.installer,r.notes,r.targetDate,r.capacityKw].join(' ')},
   {type:'collection',label:'Collection',page:'payments',collection:'payments',rows:visible(db.payments),title:r=>leadOf(r.leadId)?.customerName||'Collection',detail:r=>`${r.kind} · ${r.status} · ${money(r.amount)}`,text:r=>[r.id,leadOf(r.leadId)?.customerName,r.kind,r.status,r.amount,r.dueDate].join(' ')}
   ,{type:'survey',label:'Site survey',page:'surveys',collection:'surveys',rows:visible(db.surveys),title:r=>leadOf(r.leadId)?.customerName||'Site survey',detail:r=>`${r.status} · ${dateLabel(r.surveyDate)}`,text:r=>[r.id,leadOf(r.leadId)?.customerName,r.discom,r.status,r.notes].join(' ')}
@@ -1346,7 +1996,7 @@ function openGlobalSearchResult(type,id){
  if(!target||!record){toast('Record not found',true);return}
  closeGlobalSearch();$('#global-search-input').value='';goPage(target.page);target.kind?target.open(target.kind,record):target.open(record)
 }
-function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();currentPage=p;searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');render();window.scrollTo({top:0,behavior:'smooth'})}
+function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(['quotations','quotationConfig'].includes(p)?'Quotation features are no longer available.':p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();currentPage=p;searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');render();window.scrollTo({top:0,behavior:'smooth'})}
 function input(name,label,val='',type='text',required=false,extra=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${required?'required':''} ${extra}></label>`}
 function select(name,label,options,current,required=true){return `<label>${label}<select name="${name}" ${required?'required':''}>${options.map(x=>{let val=typeof x==='string'?x:x.id;let txt=typeof x==='string'?x:x.name;return `<option value="${esc(val)}" ${String(val)===String(current)?'selected':''}>${esc(txt)}</option>`}).join('')}</select></label>`}
 function textarea(name,label,val=''){return `<label class="full">${label}<textarea name="${name}">${esc(val)}</textarea></label>`}
@@ -1491,34 +2141,54 @@ function openModal(title,subtitle,fields,onSave,recordMeta,submitLabel='Save rec
  if(recordMeta)bindRecordHistory(root,recordMeta)
 }
 function closeModal(){$('#modal-root').innerHTML=''}
-async function ensureProjectForWonLead(leadId,lead){
- const existingProject=(db.installations||[]).find(project=>project.leadId===leadId);
- if(existingProject)return existingProject.id;
- const order=db.salesOrders?.find(item=>item.leadId===leadId);
- const project={
-  leadId,
-  orderId:order?.id||'',
-  assignedTo:lead.assignedTo||uid(),
-  capacityKw:num(lead.capacityKw),
-  installer:'',
-  targetDate:isoOffset(21),
-  status:INSTALLSTATUS[0],
+async function ensureProjectForWonLead(leadId){
+ const quote=(db.quotations||[]).find(item=>item.leadId===leadId&&normalizeQuotationStatus(item.status)==='Accepted');
+ const order=quote&&(db.salesOrders||[]).find(item=>item.quotationId===quote.id);
+ return quote&&order?ensureProjectForAcceptedQuotation(quote,order):null;
+}
+async function ensureProjectForAcceptedQuotation(quote,order){
+ if(normalizeQuotationStatus(quote?.status)!=='Accepted'||!order)return null;
+ const lead=leadOf(quote.leadId);if(!lead)return null;
+ if(!bookingAdvanceVerified((db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)})),quote.leadId,order,quote))return null;
+ const existing=(db.installations||[]).find(project=>project.orderId===order.id||project.quotationId===quote.id);
+ const projectId=existing?.id||`PROJECT-${order.id}`;
+ const project=existing||{
+  leadId:quote.leadId,quotationId:quote.id,orderId:order.id,assignedTo:quote.assignedTo||lead.assignedTo||uid(),
+  capacityKw:num(quote.capacityKw||lead.capacityKw),installer:'',targetDate:isoOffset(21),status:INSTALLSTATUS[0],
   milestones:INSTALLSTATUS.map((name,index)=>({name,status:index===0?'In Progress':'Pending'})),
   technicalSignoff:{approved:false,evidence:'',approvedBy:'',approvedAt:''},
-  notes:'Created automatically when the lead was marked Won.',
-  createdAt:stamp(),
-  createdBy:uid(),
-  updatedAt:stamp()
+  notes:'Created automatically after the required booking advance was verified.',
+  createdAt:stamp(),createdBy:uid(),updatedAt:stamp(),tenantId:tenantId()
  };
- const projectId=await writeRecord('installations',project);
- toast('Lead marked Won — project created automatically.');
- return projectId;
+ let created=false;
+ if(!existing){
+  if(isDemo){
+   db.installations.unshift({id:projectId,...project});saveDemo();created=true
+  }else{
+   const {doc,runTransaction}=fb.api,projectRef=doc(fb.store,'installations',projectId);
+   created=await runTransaction(fb.store,async transaction=>{
+    const snapshot=await transaction.get(projectRef);
+    if(snapshot.exists())return false;
+    transaction.set(projectRef,project);return true
+   });
+   const saved=db.installations.find(item=>item.id===projectId);
+   if(!saved)db.installations.unshift({id:projectId,...project})
+  }
+ }
+ const savedProject=db.installations.find(item=>item.id===projectId)||{...project,id:projectId};
+ if(created)await createHistory({recordType:'project',recordId:projectId,leadId:quote.leadId,assignedTo:savedProject.assignedTo,event:'Project created after booking advance verification'});
+ const currentOrder=db.salesOrders.find(item=>item.id===order.id);
+ if(currentOrder?.status!=='Confirmed')await writeRecord('salesOrders',{status:'Confirmed',projectId,advanceVerifiedAt:stamp(),updatedAt:stamp()},order.id);
+ const currentQuote=db.quotations.find(item=>item.id===quote.id);
+ if(normalizeQuotationStatus(currentQuote?.status)==='Accepted')await writeRecord('quotations',{status:'Converted to Project',statusChangedAt:stamp(),statusChangedBy:uid(),statusReason:'Required booking advance verified; project created.',updatedAt:stamp()},quote.id);
+ await ensureProjectPaymentMilestones(quote.leadId,projectId);
+ return projectId
 }
 async function ensureAmcForCompletedProject(projectId,leadId,project){
  db.amcs=db.amcs||[];
  const existingAmc=db.amcs.find(amc=>amc.projectId===projectId||(amc.autoCreated&&amc.leadId===leadId&&amc.projectId===projectId));
  if(existingAmc)return existingAmc.id;
- const acceptedQuotation=db.quotations.find(quotation=>quotation.leadId===leadId&&quotation.status==='Accepted');
+ const acceptedQuotation=db.quotations.find(quotation=>quotation.leadId===leadId&&['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quotation.status)));
  const contractValue=num(acceptedQuotation?.customerPayable??acceptedQuotation?.price??0);
  const annualValue=Math.round(contractValue*.02);
  const startDate=today();
@@ -1555,6 +2225,7 @@ function openFollowup(existing){let f=existing||{};let opts=choiceLeads();if(!op
 },existing?{recordType:'followup',recordId:existing.id}:null)}
 function centralSubsidyEstimate(capacity,category){if(category!=='Residential')return 0;return Math.min(78000,Math.max(0,Math.min(num(capacity),2)*30000+Math.max(0,Math.min(num(capacity)-2,1))*18000))}
 function solarKitComponentSummary(item,index){return `${index+1}. ${item.description}${item.make?` · ${item.make}`:''}${item.capacity?` · ${item.capacity}`:''}${item.quantity?` · Qty ${item.quantity}`:''}${item.productWarranty?` · Product warranty: ${item.productWarranty}`:''}${item.performanceWarranty?` · Performance warranty: ${item.performanceWarranty}`:''}`}
+function solarKitComponentPrintDescription(item,index){return `${index+1}. ${item.description}${item.make?` · ${item.make}`:''}${item.capacity?` · ${item.capacity}`:''}${item.productWarranty?` · Product warranty: ${item.productWarranty}`:''}${item.performanceWarranty?` · Performance warranty: ${item.performanceWarranty}`:''}`}
 function openSolarKit(existing){
  if(!canManageSolarKits()){toast('Only a Business Owner or Manager can manage solar kits.',true);return}
  const kit=existing||{},blankItem=()=>({description:'',make:'',capacity:'',quantity:''}),items=Array.isArray(kit.items)?kit.items.map(item=>({description:item.description||'',make:item.make||'',capacity:item.capacity||'',quantity:solarKitQuantityLabel(item),scaleWithCapacity:item.scaleWithCapacity,wholeQuantity:item.wholeQuantity})):(existing?[blankItem()]:referenceSolarKitMaterials());
@@ -1583,6 +2254,7 @@ function openSolarKit(existing){
  renderItems()
 }
 function activeQuotationConfigurations(collection,date=today()){return (db[collection]||[]).filter(record=>record.status==='Active'&&(!record.effectiveFrom||record.effectiveFrom<=date)&&(!record.effectiveTo||record.effectiveTo>=date))}
+function isMeterQuantityUnit(value){return ['m','meter','meters','metre','metres','mtr'].includes(String(value||'').trim().toLowerCase().replace(/\./g,''))}
 function calculateSolarPackageBomPrice(solarPackage,date=today(),pricing=solarPackage){
  const system=activeQuotationConfigurations('systemConfigurations',date).find(item=>item.id===solarPackage.systemConfigurationId);
  const structure=activeQuotationConfigurations('structureConfigurations',date).find(item=>item.id===solarPackage.structureConfigurationId);
@@ -1697,9 +2369,10 @@ function buildConfiguredQuote(values,lead,userQuantities={}){
   tax,bom,subsidy
  };
 }
-function openQuote(existing,revision=false){
+function openQuote(existing,revision=false,initialValues=null){
+ if(!featurePageAllowed('quotations')){toast('Quotation features are no longer available.',true);return}
  if(existing&&!revision&&existing.status!=='Draft'){toast('Sent or accepted quotations are immutable. Create a revision to make changes.',true);return}
- const q=revision?{...existing,status:'Draft',validUntil:isoOffset(30)}:existing||{},choices=db.catalog.map(item=>({id:item.id,name:item.name})),activeQuotationTemplates=activeQuotationConfigurations('quotationTemplates'),quotationTemplate=activeQuotationTemplates.find(item=>item.id===q.quotationTemplateId)||(!existing?activeQuotationTemplates[0]:null),defaults=existing?{}:{...DEFAULT_QUOTATION_TERMS,...quotationTemplate};
+ const q=revision?{...existing,status:'Draft',validUntil:isoOffset(30)}:existing||initialValues||{},choices=db.catalog.map(item=>({id:item.id,name:item.name})),activeQuotationTemplates=activeQuotationConfigurations('quotationTemplates'),quotationTemplate=activeQuotationTemplates.find(item=>item.id===q.quotationTemplateId)||(!existing?activeQuotationTemplates[0]:null),defaults=existing?{}:{...DEFAULT_QUOTATION_TERMS,...quotationTemplate,...db.workspace?.quotationDefaults};
  const selectedUpgradeIds=q.optionalUpgradeIds||[],upgradeChoices=activeQuotationConfigurations('optionalUpgrades'),activePaymentTemplates=activeQuotationConfigurations('paymentTemplates'),paymentTemplateChoices=[{id:'',name:'No payment milestone template'},...activePaymentTemplates.map(item=>({id:item.id,name:item.name}))],quotationTemplateChoices=[{id:'',name:'No quotation template'},...activeQuotationTemplates.map(item=>({id:item.id,name:item.name}))];
  if(!visible(db.leads).length){toast('Create a lead first.',true);return}
  const lead=leadOf(q.leadId),leadChoices=choiceLeads();if(q.leadId&&!leadChoices.some(item=>item.id===q.leadId))leadChoices.unshift({id:q.leadId,name:lead?.customerName||'Current lead'});
@@ -1728,16 +2401,15 @@ function openQuote(existing,revision=false){
   </div>
   <div class="quote-workflow-step hidden" data-quote-step="3">
    <div class="full quote-step-heading"><span>03</span><div><strong>Commercial review & generate</strong><small>Review the customer price, terms, tax and payment milestones.</small></div></div>
-   ${select('status','Quotation status',[...QUOTESTATUS.filter(status=>status!=='Accepted').map(status=>({id:status,name:status})),{id:'Accepted',name:'Confirmed'}],q.status||'Draft',false)}
-   ${input('quotationPrice','Quotation price (₹)',savedPriceOverride?.amount??'','number',true,businessManager()?'min="0.01" step="0.01"':'readonly min="0.01" step="0.01"')}
-   ${businessManager()?input('priceOverrideReason','Authorized price override reason',savedPriceOverride?.reason||'','text',false,'maxlength="500"'):''}
-   <div class="full muted-small">The configured package price includes its saved BOM, tax and subsidy settings. Only a Business Owner may override the quotation amount, with a recorded reason.</div>
+   ${input('quotationPrice','Quotation price (₹)',savedPriceOverride?.amount??'','number',true,'min="0.01" step="0.01"')}
+   ${input('priceOverrideReason','Price override reason',savedPriceOverride?.reason||'','text',false,'maxlength="500"')}
+   <div class="full muted-small">The configured package price includes its saved BOM, tax and subsidy settings. Restricted price overrides require a reason and Business Owner approval before the quotation can be shared.</div>
    ${businessManager()?`${input('discountAmount','Authorized discount (₹)',q.discountAmount||0,'number',false,'min="0" step="0.01"')}${input('discountReason','Discount reason',q.discountReason||'','text',false,'maxlength="500"')}`:''}
    ${select('quotationTemplateId','Quotation template',quotationTemplateChoices,q.quotationTemplateId||quotationTemplate?.id||'',false)}
    ${select('paymentTemplateId','Payment milestone template',paymentTemplateChoices,paymentTemplateId,false)}
    ${input('customerState','Customer state (for subsidy eligibility)',q.customerState||'')}
    ${textarea('customerScope','Customer-specific scope / responsibilities',q.customerScope??defaults.customerScope??'')}
-   ${textarea('notes','Inclusions and customer-specific adjustments',q.notes||'')}
+   ${textarea('notes','Scope / inclusions and customer-specific adjustments',q.notes??defaults.scopeInclusions??'')}
   </div>
   <div class="full quote-step-controls"><button class="btn subtle" type="button" data-quote-step-previous>← Back</button><span data-quote-step-label>Step 1 of 3</span><button class="btn primary" type="button" data-quote-step-next>Continue →</button></div>
   <div class="full hidden" aria-hidden="true">
@@ -1776,7 +2448,7 @@ function openQuote(existing,revision=false){
    if(overridePrice<=0)throw Error('Enter a positive quotation price.');
    const priceOverride=Math.abs(overridePrice-configured.tax.total)>0.01;
    const overrideReason=String(x.priceOverrideReason||'').trim();
-   if(priceOverride&&(!businessManager()||!overrideReason))throw Error('Changing the configured package price requires a Business Owner override and a reason.');
+   if(priceOverride&&!overrideReason)throw Error('Changing the configured package price requires an override reason.');
    const overrideTaxable=priceOverride?overridePrice/(1+configured.tax.effectiveRate/100):configured.tax.taxableValue;
    const packageItem={configurationPackage:true,productName:`${configured.category.name} · ${configured.system.name} · ${configured.structure.name}`,quantity:1,unit:'package',unitPrice:overrideTaxable,gstProfileId:configured.gstProfile.id,gstRate:configured.tax.effectiveRate,components:configured.bom};
    lineItems.splice(0,lineItems.length,packageItem,...lineItems.filter(item=>!item.configurationPackage));
@@ -1818,25 +2490,15 @@ function openQuote(existing,revision=false){
   });
   const comparisonOptions=[];
   const depositPercent=num(x.initialDepositPercent);if(depositPercent<0||depositPercent>100)throw Error('Initial deposit must be between 0% and 100%.');
-  const priceOverride=configured&&Math.abs(num(x.quotationPrice)-configured.tax.total)>0.01?{amount:num(x.quotationPrice),reason:String(x.priceOverrideReason||'').trim(),authorizedBy:uid(),authorizedAt:stamp()}:null;
-  const data={leadId,assignedTo:l.assignedTo,lineItems,solarPackageId:configured?.solarPackage?.id||x.solarPackageId||'',quotationTemplateId:quotationTemplate?.id||'',productId:lineItems[0].productId||'',productName:lineItems.length===1?lineItems[0].productName:`${lineItems.length} quotation items`,quantity:lineItems.reduce((sum,item)=>sum+num(item.quantity),0),unitPrice:lineItems[0].unitPrice,taxableValue,gstRate,gstAmount,cgstAmount:x.taxMode==='IGST'?0:gstAmount/2,sgstAmount:x.taxMode==='IGST'?0:gstAmount/2,igstAmount:x.taxMode==='IGST'?gstAmount:0,gstBreakdown,centralSubsidy,stateSubsidy,customerPayable:price,effectiveInvestment:Math.max(0,price-centralSubsidy-stateSubsidy),discountAmount:configured?.discountAmount||0,discountReason:configured?.discountReason||'',configurationSnapshot:configured?{solarPackage:configured.solarPackage,category:configured.category,system:configured.system,structure:configured.structure,selection:configured.selection,bomTemplate:configured.template,materials:configured.bom,upgrades:configured.upgrades,gstProfile:configured.gstProfile,tax:configured.tax,subsidy:configured.subsidy,quotationTemplate,paymentTemplate,paymentPlan,discountAmount:configured.discountAmount,discountReason:configured.discountReason,priceOverride,snapshotAt:stamp()}:JSON.parse(x.configurationSnapshot||'""')||null,kitCategoryId:configured?.category.id||x.kitCategoryId||'',systemConfigurationId:configured?.system.id||x.systemConfigurationId||'',panelClassification:configured?.system.panelClassification||x.panelClassification||'',phase:configured?.system.phase||x.phase||'',structureConfigurationId:configured?.structure.id||x.structureConfigurationId||'',supplyScope:configured?.structure.supplyScope||x.supplyScope||'',batteryConfiguration:x.batteryConfiguration||'',bomTemplateId:configured?.template.id||x.bomTemplateId||'',bomUserQuantities:JSON.parse(x.bomUserQuantities||'{}'),optionalUpgradeIds:x.optionalUpgradeIds,quoteMode:x.quoteMode,comparisonOptions,paymentTemplateId:paymentTemplate?.id||'',paymentPlan,customerState:x.customerState||'',taxMode:x.taxMode,contractBasis:x.contractBasis,initialDepositPercent:depositPercent,systemType:configured?.system.systemType||x.systemType,capacityKw:num(configured?.system.actualSolarCapacityKw||x.capacityKw),price,status:x.status,validUntil:x.validUntil,notes:x.notes,termsAndConditions:x.termsAndConditions,paymentTerms:x.paymentTerms,customerScope:x.customerScope,companyScope:x.companyScope,exclusions:x.exclusions,warranty:x.warranty,bankDetails:x.bankDetails,authorizedSignatory:x.authorizedSignatory,updatedAt:stamp()};
+  const priceOverride=configured&&Math.abs(num(x.quotationPrice)-configured.tax.total)>0.01?{amount:num(x.quotationPrice),reason:String(x.priceOverrideReason||'').trim(),approvalStatus:businessManager()?'Approved':'Pending',...(businessManager()?{authorizedBy:uid(),authorizedAt:stamp()}:{submittedBy:uid(),submittedAt:stamp()})}:null;
+  const quotationStatus=priceOverride&&!businessManager()?'Pending Approval':'Draft';
+  const data={leadId,assignedTo:l.assignedTo,lineItems,solarPackageId:configured?.solarPackage?.id||x.solarPackageId||'',quotationTemplateId:quotationTemplate?.id||'',productId:lineItems[0].productId||'',productName:lineItems.length===1?lineItems[0].productName:`${lineItems.length} quotation items`,quantity:lineItems.reduce((sum,item)=>sum+num(item.quantity),0),unitPrice:lineItems[0].unitPrice,taxableValue,gstRate,gstAmount,cgstAmount:x.taxMode==='IGST'?0:gstAmount/2,sgstAmount:x.taxMode==='IGST'?0:gstAmount/2,igstAmount:x.taxMode==='IGST'?gstAmount:0,gstBreakdown,centralSubsidy,stateSubsidy,customerPayable:price,effectiveInvestment:Math.max(0,price-centralSubsidy-stateSubsidy),discountAmount:configured?.discountAmount||0,discountReason:configured?.discountReason||'',configurationSnapshot:configured?{solarPackage:configured.solarPackage,category:configured.category,system:configured.system,structure:configured.structure,selection:configured.selection,bomTemplate:configured.template,materials:configured.bom,upgrades:configured.upgrades,gstProfile:configured.gstProfile,tax:configured.tax,subsidy:configured.subsidy,quotationTemplate,paymentTemplate,paymentPlan,discountAmount:configured.discountAmount,discountReason:configured.discountReason,priceOverride,snapshotAt:stamp()}:JSON.parse(x.configurationSnapshot||'""')||null,kitCategoryId:configured?.category.id||x.kitCategoryId||'',systemConfigurationId:configured?.system.id||x.systemConfigurationId||'',panelClassification:configured?.system.panelClassification||x.panelClassification||'',phase:configured?.system.phase||x.phase||'',structureConfigurationId:configured?.structure.id||x.structureConfigurationId||'',supplyScope:configured?.structure.supplyScope||x.supplyScope||'',batteryConfiguration:x.batteryConfiguration||'',bomTemplateId:configured?.template.id||x.bomTemplateId||'',bomUserQuantities:JSON.parse(x.bomUserQuantities||'{}'),optionalUpgradeIds:x.optionalUpgradeIds,quoteMode:x.quoteMode,comparisonOptions,paymentTemplateId:paymentTemplate?.id||'',paymentPlan,customerState:x.customerState||'',taxMode:x.taxMode,contractBasis:x.contractBasis,initialDepositPercent:depositPercent,systemType:configured?.system.systemType||x.systemType,capacityKw:num(configured?.system.actualSolarCapacityKw||x.capacityKw),price,status:quotationStatus,validUntil:x.validUntil,notes:x.notes,termsAndConditions:x.termsAndConditions,paymentTerms:x.paymentTerms,customerScope:x.customerScope,companyScope:x.companyScope,exclusions:x.exclusions,warranty:x.warranty,bankDetails:x.bankDetails,authorizedSignatory:x.authorizedSignatory,companyProfileSnapshot:existing?.companyProfileSnapshot||{companyName:db.workspace?.name||companyName(),...(db.workspace?.companyProfile||{})},updatedAt:stamp()};
   if(!existing||revision){data.createdBy=uid();data.createdAt=stamp();data.version=revision?num(existing.version||1)+1:1}
   if(revision)data.revisionOf=existing.id;
   const quoteId=await writeRecord('quotations',data,revision?'':existing?.id);
-  if(x.status==='Accepted'){
-   if(!l||terminalLeadStage(l.stage))throw Error('Terminal leads cannot accept a quotation.');
-   let order=db.salesOrders.find(item=>item.leadId===leadId&&item.quotationId===quoteId);
-   if(!order){
-    const orderId='SO-'+Date.now().toString(36)+Math.floor(Math.random()*999);
-    order={id:orderId,leadId,quotationId:quoteId,assignedTo:l.assignedTo,status:'Confirmed',contractBasis:x.contractBasis,initialDepositPercent:depositPercent,contractValue:data.customerPayable,confirmedAt:stamp(),confirmedBy:uid(),createdAt:stamp(),createdBy:uid(),tenantId:tenantId()};
-    await writeRecord('salesOrders',order);
-   }
-   await writeRecord('leads',{stage:'Won',orderId:order.id,updatedAt:stamp()},leadId);
-   if(!db.installations.some(project=>project.leadId===leadId&&project.orderId===order.id)){
-    const projectId=await writeRecord('installations',{leadId,orderId:order.id,assignedTo:l.assignedTo,capacityKw:num(x.capacityKw),installer:'',targetDate:isoOffset(21),status:'Material Procurement',milestones:INSTALLSTATUS.map((name,index)=>({name,status:index===0?'In Progress':'Pending'})),notes:'Created automatically after sales-order confirmation.',createdAt:stamp(),createdBy:uid(),updatedAt:stamp()});
-    await ensureProjectPaymentMilestones(leadId,projectId);
-   }
-  }else await syncLeadStatus(leadId);
+  if(revision)await transitionQuotation(existing,'Revised',`Superseded by quotation version ${num(data.version)}.`);
+  else await syncLeadStatus(leadId);
+  if(data.status!=='Pending Approval')setTimeout(()=>printQuote(quoteId),0);
  },existing&&!revision?{recordType:'quotation',recordId:existing.id}:null,'Generate Quotation →')
  const form=root.querySelector('#modal-form'),stepPanels=[...root.querySelectorAll('[data-quote-step]')],previousButton=root.querySelector('[data-quote-step-previous]'),nextButton=root.querySelector('[data-quote-step-next]'),saveButton=root.querySelector('#save-modal'),stepLabel=root.querySelector('[data-quote-step-label]');
  let activeStep=1;
@@ -1859,7 +2521,15 @@ function openQuote(existing,revision=false){
  showStep(1)
 }
 function openInstallation(existing){
- const p=existing||{},choices=choiceLeads(true);if(!existing&&!choices.length){toast('Mark a lead Won first.',true);goPage('leads');return}
+ if(!existing){
+  const project=visible(db.installations).find(item=>item.leadId&&leadOf(item.leadId)?.stage==='Won');
+  if(project){openInstallation(project);return}
+  const eligible=(db.quotations||[]).filter(quote=>normalizeQuotationStatus(quote.status)==='Accepted').map(quote=>({quote,order:(db.salesOrders||[]).find(item=>item.quotationId===quote.id)})).find(({quote,order})=>order&&bookingAdvanceVerified((db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)})),quote.leadId,order,quote));
+  if(!eligible){toast('A project is created only after an accepted quotation’s required booking advance is verified.',true);goPage('payments');return}
+  ensureProjectForAcceptedQuotation(eligible.quote,eligible.order).then(projectId=>{const created=db.installations.find(item=>item.id===projectId);if(created)openInstallation(created)}).catch(error=>toast(error.message||'Unable to create the project.',true));
+  return
+ }
+ const p=existing,choices=choiceLeads(true);
  const legacyStage={'Planning':0,'Material Ordered':0,'Structure':1,'Panels':2,'Wiring':3,'Testing':4,'Commissioned':8,'Handover':10},legacyIndex=legacyStage[p.status]??INSTALLSTATUS.indexOf(p.status);
  const milestones=INSTALLSTATUS.map((name,index)=>p.milestones?.find(item=>item.name===name)||{name,status:index<legacyIndex?'Completed':index===legacyIndex?'In Progress':'Pending'});
  const checklist=milestones.map((item,index)=>select(`milestone_${index}`,item.name,['Pending','In Progress','Completed'],item.status)).join('');
@@ -1870,7 +2540,7 @@ function openInstallation(existing){
   const advancing=nextIndex>(previousIndex<0?-1:previousIndex);
   const gate=executionGateForLead(leadId);if(!isDemo&&advancing&&!gate.allowed)throw Error(`Execution release requires 80% cumulative verified collection. Current verified collection is ${gate.percent.toFixed(1)}%.`);
   const technical={approved:x.technicalApproved==='Yes',evidence:x.technicalEvidence||'',approvedBy:x.technicalApproved==='Yes'?uid():existing?.technicalSignoff?.approvedBy||'',approvedAt:x.technicalApproved==='Yes'?stamp():existing?.technicalSignoff?.approvedAt||''};
-  const data={leadId,assignedTo:lead.assignedTo,orderId:existing?.orderId||db.salesOrders.find(order=>order.leadId===leadId)?.id||'',capacityKw:num(x.capacityKw),installer:x.installer,targetDate:x.targetDate,status:next?.name||'Handover',milestones:steps,technicalSignoff:technical,notes:x.notes,updatedAt:stamp()};
+  const data={leadId,quotationId:existing?.quotationId||'',assignedTo:lead.assignedTo,orderId:existing?.orderId||db.salesOrders.find(order=>order.leadId===leadId)?.id||'',capacityKw:num(x.capacityKw),installer:x.installer,targetDate:x.targetDate,status:next?.name||'Handover',milestones:steps,technicalSignoff:technical,notes:x.notes,updatedAt:stamp()};
   if(!existing){data.createdBy=uid();data.createdAt=stamp()}
   if(!next){
    if(!technical.approved)throw Error('Technical sign-off is required before project completion.');
@@ -1911,14 +2581,14 @@ function quotationTaxableValue(quote){if(quote?.taxableValue!==undefined)return 
 function invoiceItemFromQuotation(quote){return {description:`${fmtKw(quote.capacityKw)} ${quote.systemType||'Solar'} kit and installation`,quantity:1,unitPrice:quotationTaxableValue(quote),gstRate:num(quote.gstRate??DEFAULT_GST_RATE)}}
 function openInvoice(existing,requestedLeadId){
  if(!canManageFinance()){toast('Only authorized managers can create or change invoices.',true);return}
- const invoice=existing||{},acceptedQuotes=visible(db.quotations).filter(quote=>quote.status==='Accepted'),defaultQuote=acceptedQuotes.find(quote=>quote.id===invoice.quotationId)||acceptedQuotes.find(quote=>quote.leadId===requestedLeadId)||acceptedQuotes[0],leadId=invoice.leadId||requestedLeadId||defaultQuote?.leadId,leads=choiceLeads(),projects=visible(db.installations).filter(project=>!leadId||project.leadId===leadId),quoteOptions=[{id:'',name:'No quotation selected'},...acceptedQuotes.map(quote=>({id:quote.id,name:`${leadOf(quote.leadId)?.customerName||'Customer'} · ${quote.id}`}))],projectOptions=[{id:'',name:'No project selected'},...projects.map(project=>({id:project.id,name:`${leadOf(project.leadId)?.customerName||'Project'} · ${project.id}`}))];
+ const invoice=existing||{},acceptedQuotes=visible(db.quotations).filter(quote=>['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quote.status))),defaultQuote=acceptedQuotes.find(quote=>quote.id===invoice.quotationId)||acceptedQuotes.find(quote=>quote.leadId===requestedLeadId)||acceptedQuotes[0],leadId=invoice.leadId||requestedLeadId||defaultQuote?.leadId,leads=choiceLeads(),projects=visible(db.installations).filter(project=>!leadId||project.leadId===leadId),quoteOptions=[{id:'',name:'No quotation selected'},...acceptedQuotes.map(quote=>({id:quote.id,name:`${leadOf(quote.leadId)?.customerName||'Customer'} · ${quotationReference(quote)}`}))],projectOptions=[{id:'',name:'No project selected'},...projects.map(project=>({id:project.id,name:`${leadOf(project.leadId)?.customerName||'Project'} · ${project.id}`}))];
  if(existing&&existing.status!=='Draft'){toast('Issued invoices cannot be edited. Use a cancellation or credit-note workflow.',true);return}
  if(!existing&&!leads.length){toast('Create a customer lead first.',true);return}
  const selectedQuote=acceptedQuotes.find(quote=>quote.id===invoice.quotationId)||defaultQuote,initialItems=invoice.items||(selectedQuote?[invoiceItemFromQuotation(selectedQuote)]:[{description:'Solar supply and installation',quantity:1,unitPrice:0,gstRate:0}]),itemText=initialItems.map(item=>`${item.description||item.productName||'Solar project item'} | ${item.quantity||1} | ${item.unitPrice??item.rate??0} | ${item.gstRate||0}`).join('\n'),settings=db.invoiceSettings||defaultInvoiceSettings(),fields=`${select('leadId','Customer / lead',leads,leadId||leads[0]?.id)}${select('quotationId','Approved quotation (optional)',quoteOptions,invoice.quotationId||selectedQuote?.id||'',false)}${select('projectId','Project (optional)',projectOptions,invoice.projectId||'',false)}${select('invoiceType','Document type',INVOICE_TYPES,invoice.invoiceType||'Tax Invoice')}${input('issueDate','Invoice date',invoice.issueDate||today(),'date',true)}${input('dueDate','Payment due date',invoice.dueDate||isoOffset(15),'date',true)}${select('gstEnabled','GST billing',[{id:'yes',name:'GST'},{id:'no',name:'Non-GST'}],invoice.gstEnabled===false?'no':'yes')}${textarea('items','Items: Description | Quantity | Unit price | GST %',itemText)}${input('discountAmount','Discount amount (₹)',invoice.discountAmount||0,'number',false,'min="0" step="0.01"')}${select('taxMode','GST treatment',[{id:'split',name:'CGST + SGST'},{id:'igst',name:'IGST'}],invoice.taxMode||settings.taxMode||'split')}${textarea('notes','Notes / supply description',invoice.notes||'')}`;
  openModal(existing?'Edit draft invoice':'Create invoice','Save a draft, then issue it to reserve a unique financial-year invoice number.',fields,async values=>{
   const lead=leadOf(values.leadId);if(!lead)throw Error('Select a valid customer.');
   const quote=values.quotationId?db.quotations.find(item=>item.id===values.quotationId):null;
-  if(values.quotationId&&(!quote||quote.status!=='Accepted'||quote.leadId!==lead.id))throw Error('Select an accepted quotation for the chosen customer.');
+  if(values.quotationId&&(!quote||!['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quote.status))||quote.leadId!==lead.id))throw Error('Select an accepted quotation for the chosen customer.');
   const project=values.projectId?db.installations.find(item=>item.id===values.projectId&&item.leadId===lead.id):null;
   if(values.projectId&&!project)throw Error('Select a project linked to the chosen customer.');
   let items=quote?[invoiceItemFromQuotation(quote)]:parseInvoiceItems(values.items);
@@ -2014,7 +2684,9 @@ function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads
  const key=(x.idempotencyKey||existing?.idempotencyKey||(x.status==='Verified'?`PAY-${leadId}-${x.paymentMode}-${x.referenceNo||stamp()}-${Math.round(amount*100)}`:'')).trim();
  if(key&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(x.status))){const duplicate=db.payments.find(payment=>payment.id!==existing?.id&&payment.idempotencyKey===key&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status)));if(duplicate)throw Error(`This transaction is already recorded as ${duplicate.id}.`)}
  if(x.loanId&&loan.leadId!==leadId)throw Error('The selected lender belongs to a different customer.');
- const receivedTotal=amount,record={leadId,assignedTo:lead.assignedTo,kind:x.kind,invoiceId:invoice?.id||'',invoiceNo:invoice?.invoiceNo||'',milestoneId:paymentMilestone?.id||'',loanId:loan?.id||'',lender:loan?.bank||'',amount:receivedTotal,gstRate:0,gstAmount:0,totalAmount:receivedTotal,paymentMode:x.paymentMode,paymentDate:x.paymentDate,referenceNo:x.referenceNo.trim(),supportingDocument:x.supportingDocument.trim(),idempotencyKey:key,status:x.status,updatedAt:stamp()};
+ const bookingAdvance=['advance','booking advance'].includes(String(x.kind||'').trim().toLowerCase()),advanceOrder=bookingAdvance?(db.salesOrders||[]).find(order=>order.id===(x.salesOrderId||existing?.salesOrderId)&&order.leadId===leadId&&order.status==='Advance Pending'):null,advanceQuote=advanceOrder?db.quotations.find(quote=>quote.id===advanceOrder.quotationId&&normalizeQuotationStatus(quote.status)==='Accepted'):null;
+ if(bookingAdvance&&!advanceOrder)throw Error('Select the accepted quotation whose booking advance is being recorded.');
+ const receivedTotal=amount,record={leadId,assignedTo:lead.assignedTo,kind:x.kind,invoiceId:invoice?.id||'',invoiceNo:invoice?.invoiceNo||'',milestoneId:paymentMilestone?.id||'',loanId:loan?.id||'',lender:loan?.bank||'',salesOrderId:advanceOrder?.id||existing?.salesOrderId||'',quotationId:advanceQuote?.id||existing?.quotationId||'',amount:receivedTotal,gstRate:0,gstAmount:0,totalAmount:receivedTotal,paymentMode:x.paymentMode,paymentDate:x.paymentDate,referenceNo:x.referenceNo.trim(),supportingDocument:x.supportingDocument.trim(),idempotencyKey:key,status:x.status,updatedAt:stamp()};
  if(x.status==='Verified'){record.verifiedAt=existing?.verifiedAt||stamp();record.verifiedBy=existing?.verifiedBy||uid()}
  if(!existing?.id){record.createdAt=stamp();record.createdBy=uid()}
  const paymentId=await writeRecord('payments',record,existing?.id);
@@ -2025,9 +2697,12 @@ function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads
    const receiptId=await writeRecord('paymentReceipts',receiptData);receipt=db.paymentReceipts.find(item=>item.id===receiptId);await writeRecord('payments',{receiptId,updatedAt:stamp()},paymentId)
   }
   if(paymentMilestone){const paidAfter=milestonePaid+receivedTotal;await writeRecord('paymentMilestones',{status:paidAfter>=num(paymentMilestone.amount)?'Paid':'Partially Paid',paidAmount:paidAfter,updatedAt:stamp()},paymentMilestone.id)}
+  const order=advanceOrder||db.salesOrders.find(item=>item.leadId===leadId&&item.status==='Advance Pending'),quote=order&&db.quotations.find(item=>item.id===order.quotationId&&normalizeQuotationStatus(item.status)==='Accepted');
+  if(quote&&order)await ensureProjectForAcceptedQuotation(quote,order)
  }
 },existing?.id?{recordType:'collection',recordId:existing.id}:null);
  const form=$('#modal-form'),leadControl=form?.elements.namedItem('leadId'),linkedRecords={invoiceId:db.invoices||[],milestoneId:db.paymentMilestones||[],loanId:db.loans||[]};
+ const advanceLabel=document.createElement('label'),advanceControl=document.createElement('select');advanceLabel.append(document.createTextNode('Booking advance for quotation'));advanceControl.name='salesOrderId';advanceControl.append(new Option('Select accepted quotation',''));for(const order of db.salesOrders||[]){const quote=db.quotations.find(item=>item.id===order.quotationId);if(order.status!=='Advance Pending'||normalizeQuotationStatus(quote?.status)!=='Accepted')continue;advanceControl.append(new Option(`${leadOf(order.leadId)?.customerName||'Customer'} · ${quotationReference(quote)} · ${money(order.contractValue)}`,order.id))}advanceControl.value=p.salesOrderId||'';advanceLabel.append(advanceControl);form?.elements.namedItem('kind')?.closest('label')?.after(advanceLabel);
  const clearMismatchedLinks=()=>{const leadId=leadControl?.value||existing?.leadId||milestone?.leadId;if(!leadId)return;for(const [name,records] of Object.entries(linkedRecords)){const control=form.elements.namedItem(name),record=records.find(item=>item.id===control?.value);if(record&&record.leadId!==leadId)control.value=''}};
  leadControl?.addEventListener('change',clearMismatchedLinks);
  for(const [name,records] of Object.entries(linkedRecords)){form.elements.namedItem(name)?.addEventListener('change',event=>{const record=records.find(item=>item.id===event.target.value);if(record&&leadControl)leadControl.value=record.leadId;clearMismatchedLinks()})}
@@ -2043,14 +2718,23 @@ function openPrintWindow(title,content){
  root.querySelector('[data-print-now]').addEventListener('click',()=>window.print())
 }
 function printQuote(id){
- const quote=db.quotations.find(item=>item.id===id);if(!quote){toast('Quotation not found.',true);return}
- const lead=leadOf(quote.leadId),lines=quote.lineItems?.length?quote.lineItems:[{productName:quote.productName||quote.systemType,quantity:quote.quantity||1,unitPrice:quote.unitPrice??quote.taxableValue??quote.price}],totals=calculateSolarQuoteTotals(lines,num(quote.gstRate??DEFAULT_GST_RATE)),taxableValue=num(quote.taxableValue??totals.taxableValue),gstAmount=num(quote.gstAmount??totals.gstAmount),gross=num(quote.price??totals.price),centralSubsidy=num(quote.centralSubsidy),stateSubsidy=num(quote.stateSubsidy),customerPayable=num(quote.customerPayable??gross),effectiveInvestment=num(quote.effectiveInvestment??Math.max(0,customerPayable-centralSubsidy-stateSubsidy)),logo=quotationLogoData(),terms=[['Terms and conditions',quote.termsAndConditions],['Payment terms',quote.paymentTerms],['Customer scope',quote.customerScope],['Company scope',quote.companyScope],['Exclusions',quote.exclusions],['Warranty',quote.warranty],['Bank details',quote.bankDetails]].filter(([,value])=>String(value||'').trim()),termMarkup=terms.map(([label,value])=>`<div class="quotation-term"><h3>${label}</h3><p>${esc(value)}</p></div>`).join('');
- const rows=lines.map(item=>`<tr><td><strong>${esc(item.productName||'Solar project item')}</strong>${item.components?.length?`<div class="quotation-component-list">${item.components.map((component,index)=>`<div>${esc(solarKitComponentSummary(component,index))}</div>`).join('')}</div>`:''}</td><td>${num(item.quantity)}${item.unit?` ${esc(item.unit)}`:''}</td><td>${money(num(item.quantity)*num(item.unitPrice))}</td></tr>`).join('');
+ if(!featurePageAllowed('quotationPreview')){toast('Quotation features are no longer available.',true);return}
+ const savedQuote=db.quotations.find(item=>item.id===id);if(!savedQuote){toast('Quotation not found.',true);return}const quote={...savedQuote,id:quotationReference(savedQuote)}
+ const lead=leadOf(quote.leadId),customerName=quote.customerDetailsSnapshot?.customerName||lead?.customerName||'Customer',customerPhone=quote.customerDetailsSnapshot?.phone||lead?.phone||'',companyProfile={companyName:db.workspace?.name||companyName(),...(db.workspace?.companyProfile||{}),...(quote.companyProfileSnapshot||{})},companyContact=[companyProfile.address,companyProfile.phone,companyProfile.email,companyProfile.gstin?`GSTIN: ${companyProfile.gstin}`:''].filter(Boolean).join(' · '),lines=quote.lineItems?.length?quote.lineItems:[{productName:quote.productName||quote.systemType,quantity:quote.quantity||1,unitPrice:quote.unitPrice??quote.taxableValue??quote.price}],totals=calculateSolarQuoteTotals(lines,num(quote.gstRate??DEFAULT_GST_RATE)),taxableValue=num(quote.taxableValue??totals.taxableValue),gstAmount=num(quote.gstAmount??totals.gstAmount),gross=num(quote.price??totals.price),centralSubsidy=num(quote.centralSubsidy),stateSubsidy=num(quote.stateSubsidy),customerPayable=num(quote.customerPayable??gross),effectiveInvestment=num(quote.effectiveInvestment??Math.max(0,customerPayable-centralSubsidy-stateSubsidy)),logo=quotationLogoData(),terms=[['Terms and conditions',quote.termsAndConditions],['Payment terms',quote.paymentTerms],['Customer scope',quote.customerScope],['Company scope',quote.companyScope],['Exclusions',quote.exclusions],['Warranty',quote.warranty],['Bank details',quote.bankDetails]].filter(([,value])=>String(value||'').trim()),termMarkup=terms.map(([label,value])=>`<div class="quotation-term"><h3>${label}</h3><p>${esc(value)}</p></div>`).join('');
+ const rows=lines.map(item=>{
+  const packageRow=`<tr><td><strong>${esc(item.productName||'Solar project item')}</strong></td><td>${num(item.quantity)}${item.unit?` ${esc(item.unit)}`:''}</td><td>${money(num(item.quantity)*num(item.unitPrice))}</td></tr>`;
+  const componentRows=item.components?.length?item.components.map((component,index)=>{
+   const description=solarKitComponentPrintDescription(component,index),rate=num(component.customerUnitPrice),amount=rate*num(component.quantity);
+   const detail=quote.quoteMode==='material-master'?rate>0?` · Unit rate ${money(rate)}`:component.included?' · Included':' · Rate unavailable':'';
+   return `<tr class="quotation-component-row"><td>${esc(description)}${esc(detail)}</td><td>${component.quantity?`${esc(component.quantity)}${component.uom?` ${esc(component.uom)}`:''}`:'—'}</td><td>${quote.quoteMode==='material-master'&&rate>0?money(amount):'—'}</td></tr>`;
+  }).join(''):'';
+  return packageRow+componentRows;
+ }).join('');
  const taxRows=(quote.gstBreakdown||[]).filter(item=>num(item.taxableValue)>0).map(item=>`<div><span>${esc(item.name)} · ${num(item.allocationPercent)}% allocation at ${num(item.gstRate)}%</span><strong>${money(item.taxAmount)}</strong></div>`).join('');
  const comparison=quote.comparisonOptions?.length?`<section class="quotation-section"><div class="quotation-section-heading"><h2>Package comparison</h2><span>Customer prices include configured GST</span></div><table class="quotation-items"><thead><tr><th>Package</th><th>System / structure</th><th>Customer price</th><th>Subsidy estimate</th><th>Net investment estimate</th></tr></thead><tbody>${quote.comparisonOptions.map(option=>`<tr><td><strong>${esc(option.category?.name||'Solar package')}</strong></td><td>${esc(option.system?.name||'')} · ${esc(option.structure?.name||'')}</td><td>${money(option.total)}</td><td>${money(option.subsidy?.amount)}</td><td><strong>${money(Math.max(0,num(option.total)-num(option.subsidy?.amount)))}</strong></td></tr>`).join('')}</tbody></table></section>`:'';
  const alternativeBom=quote.comparisonOptions?.length?quote.comparisonOptions.filter(option=>option.category?.id!==quote.kitCategoryId).map(option=>`<section class="quotation-section"><div class="quotation-section-heading"><h2>${esc(option.category?.name||'Alternative')} option · Bill of materials</h2><span>${esc(option.bomTemplate?.name||'Configured BOM')}</span></div>${option.materials?.length?`<table class="quotation-items"><thead><tr><th>Material</th><th>Make / capacity</th><th>Quantity</th></tr></thead><tbody>${option.materials.map(item=>`<tr><td>${esc(item.description||'')}</td><td>${esc([item.make,item.capacity].filter(Boolean).join(' · '))}</td><td>${esc(item.quantity)}${item.uom?` ${esc(item.uom)}`:''}</td></tr>`).join('')}</tbody></table>`:'<p class="quotation-notes">No BOM materials were configured for this option.</p>'}</section>`).join(''):'';
  const paymentPlan=quote.paymentPlan?.length?`<section class="quotation-section"><div class="quotation-section-heading"><h2>Payment milestones</h2></div><table class="quotation-items"><thead><tr><th>Milestone</th><th>Contract share</th><th>Amount</th></tr></thead><tbody>${quote.paymentPlan.map(item=>`<tr><td>${esc(item.name)}</td><td>${num(item.percent)}%</td><td>${money(item.amount)}</td></tr>`).join('')}</tbody></table></section>`:'';
- const content=`<div class="solar-quotation"><header class="quotation-letterhead">${logo?`<img class="quotation-logo" src="${logo}" alt="${esc(companyName())} logo">`:''}<div class="quotation-company"><h2>${esc(companyName())}</h2><p>Solar EPC quotation</p></div><div class="quotation-reference"><strong>QUOTATION</strong><span>${esc(quote.id)}</span><small>${quote.version?`Version ${num(quote.version)} · `:''}${dateLabel(today())}</small></div></header><section class="quotation-hero"><div><p>ROOFTOP SOLAR PROPOSAL</p><h1>${fmtKw(quote.capacityKw)} ${esc(quote.systemType||'On-grid')} Solar EPC</h1></div><div><span>VALID UNTIL</span><strong>${dateLabel(quote.validUntil)}</strong></div></section><section class="quotation-parties"><div><span>CUSTOMER / BILL TO</span><h2>${esc(lead?.customerName||'Customer')}</h2><p>${esc(lead?.phone||'')}</p><p>${esc(lead?.city||'')}</p></div><div><span>INSTALLATION / SITE</span><h2>${esc(lead?.city||'Solar project site')}</h2><p>System type: ${esc(quote.systemType||'On-grid')}</p><p>DC array capacity: ${fmtKw(quote.capacityKw)}</p>${quote.configurationSnapshot?.structure?.name?`<p>Structure / scope: ${esc(quote.configurationSnapshot.structure.name)}</p>`:''}</div></section><section class="quotation-metrics"><div><span>DC ARRAY</span><strong>${fmtKw(quote.capacityKw)}</strong></div><div><span>SYSTEM TYPE</span><strong>${esc(quote.systemType||'On-grid')}</strong></div><div><span>PRICE INCLUDING GST</span><strong>${money(gross)}</strong></div></section>${comparison}${alternativeBom}<section class="quotation-section"><div class="quotation-section-heading"><h2>Material / Work</h2><span>Project components and package amount</span></div><table class="quotation-items"><thead><tr><th>Material / work</th><th>Qty</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="quotation-totals"><div><span>Taxable value</span><strong>${money(taxableValue)}</strong></div><div><span>GST (${num(quote.gstRate??DEFAULT_GST_RATE).toFixed(2)}%)</span><strong>${money(gstAmount)}</strong></div>${taxRows}<div><span>Central subsidy estimate</span><strong>− ${money(centralSubsidy)}</strong></div><div><span>State subsidy estimate</span><strong>− ${money(stateSubsidy)}</strong></div><div class="quotation-grand-total"><span>Customer payable to company</span><strong>${money(customerPayable)}</strong></div><div><span>Estimated net investment after subsidy</span><strong>${money(effectiveInvestment)}</strong></div><small>Subsidy is an estimate and is subject to scheme eligibility and approval. It is not deducted from the company amount payable.</small></div></section>${paymentPlan}<section class="quotation-section"><div class="quotation-section-heading"><h2>Scope / inclusions</h2></div><p class="quotation-notes">${esc(quote.notes||'Refer to the listed material and work items.')}</p></section>${terms.length?`<section class="quotation-section"><div class="quotation-section-heading"><h2>Terms and conditions</h2></div><p class="quotation-validity">This quotation is valid until ${dateLabel(quote.validUntil)}.</p><div class="quotation-terms">${termMarkup}</div></section>`:`<section class="quotation-section"><div class="quotation-section-heading"><h2>Terms and conditions</h2></div><p class="quotation-validity">This quotation is valid until ${dateLabel(quote.validUntil)}.</p></section>`}<footer class="quotation-acceptance"><div><strong>For ${esc(companyName())}</strong><span>${esc(quote.authorizedSignatory||'Authorized signatory')}</span></div><div><strong>Customer acceptance</strong><span>Name / signature / date</span></div></footer></div>`;
+ const content=`<div class="solar-quotation"><header class="quotation-letterhead">${logo?`<img class="quotation-logo" src="${logo}" alt="${esc(companyProfile.companyName)} logo">`:''}<div class="quotation-company"><h2>${esc(companyProfile.companyName)}</h2><p>${esc(companyContact||'Solar EPC quotation')}</p></div><div class="quotation-reference"><strong>QUOTATION</strong><span>${esc(quote.id)}</span><small>${quote.version?`Version ${num(quote.version)} · `:''}${dateLabel(today())}</small></div></header><section class="quotation-hero"><div><p>ROOFTOP SOLAR PROPOSAL</p><h1>${fmtKw(quote.capacityKw)} ${esc(quote.systemType||'On-grid')} Solar EPC</h1></div><div><span>VALID UNTIL</span><strong>${dateLabel(quote.validUntil)}</strong></div></section><section class="quotation-parties"><div><span>CUSTOMER / BILL TO</span><h2>${esc(customerName)}</h2><p>${esc(customerPhone)}</p><p>${esc(lead?.city||'')}</p></div><div><span>INSTALLATION / SITE</span><h2>${esc(lead?.city||'Solar project site')}</h2><p>System type: ${esc(quote.systemType||'On-grid')}</p><p>DC array capacity: ${fmtKw(quote.capacityKw)}</p>${quote.configurationSnapshot?.structure?.name?`<p>Structure / scope: ${esc(quote.configurationSnapshot.structure.name)}</p>`:''}</div></section><section class="quotation-metrics"><div><span>DC ARRAY</span><strong>${fmtKw(quote.capacityKw)}</strong></div><div><span>SYSTEM TYPE</span><strong>${esc(quote.systemType||'On-grid')}</strong></div><div><span>PRICE INCLUDING GST</span><strong>${money(gross)}</strong></div></section>${comparison}${alternativeBom}<section class="quotation-section"><div class="quotation-section-heading"><h2>Material / Work</h2><span>Project components and package amount</span></div><table class="quotation-items"><thead><tr><th>Material / work</th><th>Qty</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="quotation-totals"><div><span>Taxable value</span><strong>${money(taxableValue)}</strong></div><div><span>GST (${num(quote.gstRate??DEFAULT_GST_RATE).toFixed(2)}%)</span><strong>${money(gstAmount)}</strong></div>${taxRows}<div><span>Central subsidy estimate</span><strong>− ${money(centralSubsidy)}</strong></div><div><span>State subsidy estimate</span><strong>− ${money(stateSubsidy)}</strong></div><div class="quotation-grand-total"><span>Customer payable to company</span><strong>${money(customerPayable)}</strong></div><div><span>Estimated net investment after subsidy</span><strong>${money(effectiveInvestment)}</strong></div><small>Subsidy is an estimate and is subject to scheme eligibility and approval. It is not deducted from the company amount payable.</small></div></section>${paymentPlan}<section class="quotation-section"><div class="quotation-section-heading"><h2>Scope / inclusions</h2></div><p class="quotation-notes">${esc(quote.notes||'Refer to the listed material and work items.')}</p></section>${terms.length?`<section class="quotation-section"><div class="quotation-section-heading"><h2>Terms and conditions</h2></div><p class="quotation-validity">This quotation is valid until ${dateLabel(quote.validUntil)}.</p><div class="quotation-terms">${termMarkup}</div></section>`:`<section class="quotation-section"><div class="quotation-section-heading"><h2>Terms and conditions</h2></div><p class="quotation-validity">This quotation is valid until ${dateLabel(quote.validUntil)}.</p></section>`}<footer class="quotation-acceptance"><div><strong>For ${esc(companyProfile.companyName)}</strong><span>${esc(quote.authorizedSignatory||companyProfile.authorizedSignatory||'Authorized signatory')}</span></div><div><strong>Customer acceptance</strong><span>Name / signature / date</span></div></footer></div>`;
  openPrintWindow(`Quotation ${quote.id}`,content)
 }
 function printInvoice(id){
@@ -2069,15 +2753,31 @@ function exportFinanceReport(){
  for(const payment of visible(db.payments||[]))rows.push(['Payment',payment.invoiceNo||payment.id,leadOf(payment.leadId)?.customerName||'',payment.paymentDate||payment.dueDate||'',normalizePaymentStatus(payment.status),num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))?num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)):0,'',num(payment.gstAmount),payment.paymentMode||'',payment.referenceNo||'']);
  const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'})),link=document.createElement('a');link.href=url;link.download=`MySolarDesk_Finance_${today()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),500)
 }
-function mainAction(){const map={dashboard:()=>openLead(),leads:()=>openLead(),followups:()=>openFollowup(),surveys:()=>openFeatureRecord('survey'),quotations:()=>openQuote(),installations:()=>openInstallation(),subsidies:()=>openFeatureRecord('subsidy'),invoices:()=>openInvoice(),payments:()=>openPayment(),loans:()=>openFeatureRecord('loan'),inventory:()=>openFeatureRecord('inventory'),afterSales:()=>openFeatureRecord('amc'),salesTeam:()=>openTeam(),projectTeam:()=>openTeam(),subscription:()=>goPage('subscription')};map[currentPage]?.()}
+function mainAction(){const map={dashboard:()=>openLead(),leads:()=>openLead(),followups:()=>openFollowup(),surveys:()=>openFeatureRecord('survey'),quotations:()=>goPage('quotationPreview'),installations:()=>openInstallation(),subsidies:()=>openFeatureRecord('subsidy'),invoices:()=>openInvoice(),payments:()=>openPayment(),loans:()=>openFeatureRecord('loan'),inventory:()=>openFeatureRecord('inventory'),afterSales:()=>openFeatureRecord('amc'),salesTeam:()=>openTeam(),projectTeam:()=>openTeam(),subscription:()=>goPage('subscription')};map[currentPage]?.()}
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=>goPage(b.dataset.page)));
 $('#demo-plan-chooser').addEventListener('click',e=>{const option=e.target.closest('[data-demo-plan]');if(option)chooseDemoPlan(option.dataset.demoPlan)});
 $('#top-avatar').addEventListener('click',()=>goPage('profile'));
 const globalSearchInput=$('#global-search-input'),globalSearchResults=$('#global-search-results');globalSearchInput.addEventListener('input',renderGlobalSearch);globalSearchInput.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){globalSearchResults.querySelector('[data-global-search-type]')?.focus();e.preventDefault()}else if(e.key==='Enter'){globalSearchResults.querySelector('[data-global-search-type]')?.click();e.preventDefault()}else if(e.key==='Escape')closeGlobalSearch()});globalSearchResults.addEventListener('click',e=>{const result=e.target.closest('[data-global-search-type]');if(result)openGlobalSearchResult(result.dataset.globalSearchType,result.dataset.globalSearchId)});document.addEventListener('click',e=>{if(!e.target.closest('#global-search'))closeGlobalSearch()});
 $('#page-content').addEventListener('click',e=>{
+ const saveCompany=e.target.closest('[data-save-company-profile]');if(saveCompany){saveCompany.disabled=true;saveCompanyProfile().catch(error=>toast(error.message||'Unable to save the company profile.',true)).finally(()=>{if(saveCompany.isConnected)saveCompany.disabled=false});return}
  const tablePage=e.target.closest('[data-table-page]');if(tablePage){tablePages[tablePage.dataset.tablePage]=Number(tablePage.dataset.pageNumber);render();return}
  const configTab=e.target.closest('[data-config-tab]');if(configTab){quotationConfigTab=configTab.dataset.configTab;render();return}
  if(e.target.closest('[data-start-quotation]')){openQuote();return}
+ if(e.target.closest('[data-qwf-reset]')){if(quotationPreviewState?.dirty&&!confirm('Discard your changes and reset the quotation form?'))return;quotationPreviewState=null;render();return}
+ if(e.target.closest('[data-qwf-calculate]')){
+  try{quotationPreviewState.calculation=quotationPreviewPrice(quotationPreviewContext());quotationPreviewState.error=''}
+  catch(error){quotationPreviewState.calculation=null;quotationPreviewState.error=error.message||'Unable to calculate this quotation.'}
+  render();return
+ }
+ if(e.target.closest('[data-qwf-generate]')){
+  try{quotationPreviewPrice(quotationPreviewContext());const dialog=$('#preview');if(dialog?.showModal)dialog.showModal();else toast('Quotation preview is not available in this browser.',true)}
+  catch(error){quotationPreviewState.error=error.message||'Unable to preview this quotation.';quotationPreviewState.calculation=null;render()}
+  return
+ }
+ if(e.target.closest('[data-qwf-close]')){$('#preview')?.close();return}
+ const saveMaterial=e.target.closest('[data-qwf-save-quotation]');if(saveMaterial){saveMaterial.disabled=true;saveMaterialMasterQuotation().catch(error=>toast(error.message||'Unable to save the quotation.',true)).finally(()=>{if(saveMaterial.isConnected)saveMaterial.disabled=false});return}
+ if(e.target.closest('[data-clear-bom-templates]')){clearBomTemplates().catch(error=>toast(error.message||'Unable to clear BOM templates.',true));return}
+ const deleteBom=e.target.closest('[data-delete-bom-template]');if(deleteBom){const record=(db.bomTemplates||[]).find(item=>item.id===deleteBom.dataset.deleteBomTemplate);if(record&&confirm(`Delete BOM template "${record.name}"?`))removeBomTemplate(record).then(()=>{toast('BOM template deleted.');render()}).catch(error=>toast(error.message||'Unable to delete the BOM template.',true));return}
  const newConfig=e.target.closest('[data-new-quotation-config]');if(newConfig){openQuotationConfigRecord(newConfig.dataset.newQuotationConfig);return}
  const editConfig=e.target.closest('[data-edit-quotation-config]');if(editConfig){const record=db[editConfig.dataset.editQuotationConfig]?.find(item=>item.id===editConfig.dataset.id);if(record)openQuotationConfigRecord(editConfig.dataset.editQuotationConfig,record);else toast('Configuration record not found.',true);return}
  const cloneConfig=e.target.closest('[data-clone-quotation-config]');if(cloneConfig){const record=db[cloneConfig.dataset.cloneQuotationConfig]?.find(item=>item.id===cloneConfig.dataset.id);if(record)openQuotationConfigRecord(cloneConfig.dataset.cloneQuotationConfig,record,true);else toast('BOM template not found.',true);return}
@@ -2113,6 +2813,8 @@ $('#page-content').addEventListener('click',e=>{
  const catalogEdit=e.target.closest('[data-edit-catalog]');if(catalogEdit){const item=db.catalog.find(row=>row.id===catalogEdit.dataset.editCatalog);if(item)openCatalogItem(item);return}
  if(e.target.closest('[data-dashboard-new-lead]')){openLead();return}
  const quotePrint=e.target.closest('[data-print-quote]');if(quotePrint){printQuote(quotePrint.dataset.printQuote);return}
+ const quoteStatus=e.target.closest('[data-quotation-status]');if(quoteStatus){const quote=db.quotations.find(item=>item.id===quoteStatus.dataset.quotationStatus);if(quote)openQuotationStatus(quote);else toast('Quotation not found.',true);return}
+ const quoteRevision=e.target.closest('[data-quotation-revision]');if(quoteRevision){const quote=db.quotations.find(item=>item.id===quoteRevision.dataset.quotationRevision);if(quote)openQuotationGenerator(quote,true);else toast('Quotation not found.',true);return}
  const invoicePrint=e.target.closest('[data-print-invoice]');if(invoicePrint){printInvoice(invoicePrint.dataset.printInvoice);return}
  const stockItem=e.target.closest('[data-stock-item]');if(stockItem){const item=db.inventory.find(row=>row.id===stockItem.dataset.stockItem);if(item)openStockMovement(item);return}
  const page=e.target.closest('[data-page-go]');if(page){goPage(page.dataset.pageGo);return}
@@ -2120,12 +2822,94 @@ $('#page-content').addEventListener('click',e=>{
  const id=action.dataset.id,type=action.dataset.act;
  if(type==='new-amc'){openFeatureRecord('amc');return}
  if(type==='new-serviceTicket'){openFeatureRecord('serviceTicket');return}
- const col=type.replace('edit-',''),mapping={lead:['leads',openLead],followup:['followups',openFollowup],quotation:['quotations',(record)=>openQuote(record,record.status!=='Draft')],installation:['installations',openInstallation],payment:['payments',openPayment],team:['users',openTeam],survey:['surveys',openFeatureRecord],subsidy:['subsidies',openFeatureRecord],loan:['loans',openFeatureRecord],inventory:['inventory',openFeatureRecord],amc:['amcs',openFeatureRecord],serviceTicket:['serviceTickets',openFeatureRecord]};
+ const col=type.replace('edit-',''),mapping={lead:['leads',openLead],followup:['followups',openFollowup],quotation:['quotations',record=>openQuotationGenerator(record,normalizeQuotationStatus(record.status)!=='Draft')],installation:['installations',openInstallation],payment:['payments',openPayment],team:['users',openTeam],survey:['surveys',openFeatureRecord],subsidy:['subsidies',openFeatureRecord],loan:['loans',openFeatureRecord],inventory:['inventory',openFeatureRecord],amc:['amcs',openFeatureRecord],serviceTicket:['serviceTickets',openFeatureRecord]};
  const entry=mapping[col];if(!entry)return;
  const record=db[entry[0]]?.find(item=>item.id===id);if(!record){toast('Record not found',true);return}
  if(['survey','subsidy','loan','inventory','amc','serviceTicket'].includes(col))entry[1](col,record);else entry[1](record)
 });
-$('#page-content').addEventListener('input',e=>{if(!e.target.matches('[data-import-field]'))return;leadImportReady=false;const button=$('#page-content [data-import-confirm]');if(button)button.disabled=true;const status=$('#page-content .import-status');if(status)status.textContent='Changes not updated yet. Click Update preview before importing.'});
+$('#page-content').addEventListener('input',e=>{
+ if(currentPage==='quotationPreview'&&quotationPreviewState){
+  const field=e.target.closest('[data-qwf-field]');
+  if(field){
+   const name=field.dataset.qwfField;
+   quotationPreviewState[name]=field.type==='checkbox'?field.checked:field.value;
+   quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';
+   const status=$('#status'),generate=$('[data-qwf-generate]'),foot=$('#footstatus');
+   if(status)status.textContent='Inputs changed · calculate price again before generating.';
+   if(generate)generate.disabled=true;
+   if(foot)foot.textContent='Draft · Price not calculated';
+   return
+  }
+  const quantity=e.target.closest('[data-qwf-quantity]');
+  if(quantity){
+   quotationPreviewState.quantities[quantity.dataset.qwfQuantity]=quantity.value;
+   quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';
+   const status=$('#status'),generate=$('[data-qwf-generate]'),foot=$('#footstatus');
+   if(status)status.textContent='Inputs changed · calculate price again before generating.';
+   if(generate)generate.disabled=true;
+   if(foot)foot.textContent='Draft · Price not calculated';
+   return
+  }
+  const charge=e.target.closest('[data-qwf-charge]');
+  if(charge){
+   quotationPreviewState.chargeAmounts[charge.dataset.qwfCharge]=charge.value;
+   quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';
+   const status=$('#status'),generate=$('[data-qwf-generate]'),foot=$('#footstatus');
+   if(status)status.textContent='Inputs changed · calculate price again before generating.';
+   if(generate)generate.disabled=true;
+   if(foot)foot.textContent='Draft · Price not calculated';
+   return
+  }
+ }
+ if(!e.target.matches('[data-import-field]'))return;leadImportReady=false;const button=$('#page-content [data-import-confirm]');if(button)button.disabled=true;const status=$('#page-content .import-status');if(status)status.textContent='Changes not updated yet. Click Update preview before importing.'
+});
+$('#page-content').addEventListener('change',event=>{
+ if(currentPage!=='quotationPreview')return;
+ const field=event.target.closest('[data-qwf-field]');
+ if(field){
+  const name=field.dataset.qwfField,value=field.type==='checkbox'?field.checked:field.value;
+  if(name==='customer'){quotationPreviewState.leadId=value;const selectedLead=leadOf(value);quotationPreviewState.customerName=selectedLead?.customerName||'';quotationPreviewState.customerPhone=selectedLead?.phone||''}
+  else if(name==='type'){
+   quotationPreviewState.systemType=value;
+   const nextSystem=activeQuotationConfigurations('systemConfigurations').find(item=>item.systemType===value&&supportedQuotationCapacity(item));
+   quotationPreviewState.systemConfigurationId=nextSystem?.id||'';
+   quotationPreviewState.capacityChoiceId=quotationCapacityChoiceId(nextSystem?.nominalCapacityKw,nextSystem?.phase);
+   quotationPreviewState.capacityKw=num(nextSystem?.nominalCapacityKw);quotationPreviewState.phase=nextSystem?.phase||'';
+   quotationPreviewState.panelClassification=nextSystem?.panelClassification||'NDCR';
+   quotationPreviewState.structureConfigurationId=activeQuotationConfigurations('structureConfigurations').find(item=>item.id==='STRUCTURE-STANDARD')?.id||activeQuotationConfigurations('structureConfigurations')[0]?.id||'';
+  }else if(name==='capacity'){
+   const selectedCapacity=quotationCapacityOptions(quotationPreviewState.systemType).find(item=>item.id===value);
+   const selectedSystem=selectedCapacity?configuredSystemForCapacity(activeQuotationConfigurations('systemConfigurations'),quotationPreviewState.systemType,selectedCapacity.nominalCapacityKw,selectedCapacity.phase,quotationPreviewState.panelClassification):null;
+   quotationPreviewState.capacityChoiceId=value;quotationPreviewState.capacityKw=selectedCapacity?.nominalCapacityKw||0;quotationPreviewState.phase=selectedCapacity?.phase||'';
+   quotationPreviewState.systemConfigurationId=selectedSystem?.id||'';
+   if(selectedSystem)quotationPreviewState.panelClassification=selectedSystem.panelClassification||quotationPreviewState.panelClassification;
+  }else if(name==='panelClassification'){
+   quotationPreviewState.panelClassification=value;
+   const selectedCapacity=quotationCapacityOptions(quotationPreviewState.systemType).find(item=>item.id===quotationPreviewState.capacityChoiceId);
+   const selectedSystem=selectedCapacity?configuredSystemForCapacity(activeQuotationConfigurations('systemConfigurations'),quotationPreviewState.systemType,selectedCapacity.nominalCapacityKw,selectedCapacity.phase,value):null;
+   quotationPreviewState.systemConfigurationId=selectedSystem?.id||'';
+  }
+  else quotationPreviewState[name]=value;
+  quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';
+  if(['type','capacity','panelClassification','bomTemplateId'].includes(name)){quotationPreviewState.quantities={};quotationPreviewState.materialIds={};quotationPreviewState.omittedRowIds=[];quotationPreviewState.optionalTouchedIds=[]}
+  render();
+  return;
+ }
+ const quantity=event.target.closest('[data-qwf-quantity]');
+ if(quantity){quotationPreviewState.quantities[quantity.dataset.qwfQuantity]=quantity.value;quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';return}
+ const charge=event.target.closest('[data-qwf-charge]');
+ if(charge){quotationPreviewState.chargeAmounts[charge.dataset.qwfCharge]=charge.value;quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';return}
+ const material=event.target.closest('[data-qwf-material]');
+ if(material){quotationPreviewState.materialIds[material.dataset.qwfMaterial]=material.value;quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';return}
+ const optional=event.target.closest('[data-qwf-optional]');
+ if(optional){
+  const id=optional.dataset.qwfOptional;
+  quotationPreviewState.optionalTouchedIds=[...new Set([...quotationPreviewState.optionalTouchedIds,id])];
+  if(optional.checked)quotationPreviewState.omittedRowIds=quotationPreviewState.omittedRowIds.filter(item=>item!==id);
+  else quotationPreviewState.omittedRowIds=[...new Set([...quotationPreviewState.omittedRowIds,id])];
+  quotationPreviewState.dirty=true;quotationPreviewState.calculation=null;quotationPreviewState.error='';render()
+ }
+});
 $('#lead-template-btn').addEventListener('click',downloadLeadTemplate);$('#lead-import-btn').addEventListener('click',()=>{if(busy)return;if(leadImportProgress?.leadSaved||leadImportProgress?.historySaved){toast('Resume the partial import before starting another import.',true);return}if(leadImportRows&&!confirm('Discard the current lead review and choose another file?'))return;$('#lead-import-file').click()});$('#lead-import-file').addEventListener('change',e=>{const file=e.target.files[0];e.target.value='';if(file)readLeadImportFile(file)});
 $('#main-action').addEventListener('click',mainAction);$('#export-btn').addEventListener('click',csvExport);$('#refresh').addEventListener('click',async()=>{try{await refresh();toast('Workspace refreshed')}catch(e){loginError(e)}});$('#super-admin-workspace').addEventListener('change',async event=>selectSuperAdminWorkspace(event.target.value));
 $('#mobile-menu').addEventListener('click',()=>{$('#sidebar').classList.add('open');$('#mobile-overlay').classList.remove('hidden')});$('#mobile-overlay').onclick=()=>{$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden')};

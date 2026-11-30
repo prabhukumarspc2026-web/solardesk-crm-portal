@@ -87,6 +87,19 @@ export function createDefaultQuotationConfigurations(createdAt = new Date().toIS
 const number = value => Number(value);
 const roundCurrency = value => Math.round((value + Number.EPSILON) * 100) / 100;
 
+export function validateBomQuantity(quantity, unit) {
+  const value = number(quantity);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error('BOM quantities must be greater than zero.');
+  }
+  const normalizedUnit = String(unit || '').trim().toLowerCase().replace(/\./g, '');
+  const lengthUnits = ['m', 'meter', 'meters', 'metre', 'metres', 'mtr'];
+  if (!lengthUnits.includes(normalizedUnit) && !Number.isInteger(value)) {
+    throw new Error('Count-based BOM quantities must be whole numbers.');
+  }
+  return value;
+}
+
 export function validateMilestones(milestones) {
   if (!Array.isArray(milestones) || !milestones.length
     || milestones.some(item => !String(item.name || '').trim()
@@ -269,6 +282,20 @@ export function resolveMaterialUnitPrice(material, quantity) {
       && totalQuantity <= number(item.maximumQuantity));
   if (slab) price = number(slab.unitPrice);
   return materialPricePerUnit(material, price);
+}
+
+export function resolveMaterialQuotationUnitPrice(material, included = false) {
+  const rawPrice = material?.quotationUnitPrice;
+  const explicitlyIncluded = included === true || material?.included === true;
+  if (rawPrice === undefined || rawPrice === null || String(rawPrice).trim() === '') {
+    if (explicitlyIncluded) return 0;
+    throw new Error(`Enter a new-generator unit selling price for ${material?.description || 'this material'}.`);
+  }
+  const price = number(rawPrice);
+  if (!Number.isFinite(price) || price < 0 || price === 0 && !explicitlyIncluded) {
+    throw new Error(`The new-generator unit selling price for ${material?.description || 'this material'} must be greater than zero.`);
+  }
+  return roundCurrency(price);
 }
 
 function materialPricePerUnit(material, rate) {
@@ -562,4 +589,84 @@ export function buildConfiguredBom(template, system, materials, structure, userQ
       quantitiesByMaterial.get(item.materialId) ?? item.quantity
     )
   }));
+}
+
+export function buildInventoryBom(template, system, products, userQuantities = {}) {
+  if (!system || typeof system !== 'object') {
+    throw new Error('A valid system configuration is required to build the BOM.');
+  }
+  if (!template || template.status !== 'Active') {
+    throw new Error('Select an active BOM template.');
+  }
+  if (!Array.isArray(products)) {
+    throw new Error('A valid inventory product list is required to build the BOM.');
+  }
+  if (!Array.isArray(template.items) || !template.items.length) {
+    throw new Error('The selected BOM template has no inventory products.');
+  }
+
+  const productMap = new Map(products.map(product => [product.id, product]));
+  const ids = new Set();
+  return template.items
+    .filter(item => item.displayInQuotation !== false)
+    .map(item => {
+      if (!item.id || !item.productId || ids.has(item.id)) {
+        throw new Error('Each BOM row needs a unique row ID and an inventory product.');
+      }
+      ids.add(item.id);
+
+      const product = productMap.get(item.productId);
+      if (!product || product.status && product.status !== 'Active') {
+        if (item.mandatory === false) return null;
+        throw new Error(`An inventory product is missing or inactive for BOM row ${item.id}.`);
+      }
+
+      let quantity;
+      const hasQuantityOverride = Object.prototype.hasOwnProperty.call(userQuantities, item.id)
+        && String(userQuantities[item.id]).trim() !== '';
+      if (hasQuantityOverride) {
+        quantity = Number(userQuantities[item.id]);
+      } else if (item.quantityMode === 'Formula') {
+        if (item.formula === 'Panel Quantity') {
+          const panelCapacityKw = Number(product.panelCapacityWp) / 1000;
+          quantity = panelCapacityKw > 0
+            ? Math.ceil(Number(system.actualSolarCapacityKw) / panelCapacityKw)
+            : Number(system.panelQuantity);
+        } else if (item.formula === 'Actual Solar Capacity') {
+          quantity = Number(system.actualSolarCapacityKw);
+        } else if (item.formula === 'Inverter Quantity') {
+          quantity = Number(system.inverterQuantity);
+        } else if (item.formula === 'Battery Quantity') {
+          quantity = Number(system.batteryQuantity);
+        } else {
+          throw new Error(`Choose a supported quantity formula for ${product.name}.`);
+        }
+      } else if (item.quantityMode === 'Fixed') {
+        quantity = Number(item.quantity);
+      } else {
+        throw new Error(`Choose a supported quantity method for ${product.name}.`);
+      }
+
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        if (item.mandatory === false) return null;
+        throw new Error(`Enter a positive quantity for ${product.name}.`);
+      }
+      validateBomQuantity(quantity, product.unit || 'unit');
+      return {
+        id: item.id,
+        source: item,
+        productId: product.id,
+        materialId: product.id,
+        description: product.name,
+        make: product.brand || '',
+        quantity,
+        uom: product.unit || 'unit',
+        unitRate: Number(product.unitRate || 0),
+        included: item.included === true,
+        displayOrder: Number(item.displayOrder || 0),
+        product
+      };
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.displayOrder - right.displayOrder);
 }

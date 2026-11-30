@@ -321,6 +321,15 @@ service cloud.firestore {
           && data.updatedAt is string);
     }
 
+    function validDirectoryCompanyNameUpdate(data, workspaceId) {
+      let tenantWorkspace = getAfter(workspacePath(workspaceId)).data;
+      return isAdmin()
+        && currentTenant() == workspaceId
+        && data.diff(resource.data).affectedKeys().hasOnly(['name', 'updatedAt'])
+        && data.name == tenantWorkspace.name
+        && data.updatedAt is string;
+    }
+
     function validUserSeatChange(tenant) {
       let oldActive = resource.data.active == true;
       let newActive = request.resource.data.active == true;
@@ -398,6 +407,41 @@ service cloud.firestore {
           || logo.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$'));
     }
 
+    function validWorkspaceCompanyProfileUpdate(workspaceId) {
+      let profile = request.resource.data.companyProfile;
+      let quotationDefaults = request.resource.data.quotationDefaults;
+      return isAdmin()
+        && currentTenant() == workspaceId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'companyProfile', 'quotationDefaults', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120
+        && existsAfter(directoryPath(workspaceId))
+        && getAfter(directoryPath(workspaceId)).data.name == request.resource.data.name
+        && request.resource.data.updatedAt is string
+        && profile is map
+        && profile.keys().hasOnly([
+          'address', 'phone', 'email', 'gstin', 'authorizedSignatory'
+        ])
+        && profile.address is string
+        && profile.address.size() <= 500
+        && profile.phone is string
+        && profile.phone.size() <= 40
+        && profile.email is string
+        && profile.email.size() <= 160
+        && profile.gstin is string
+        && profile.gstin.size() <= 30
+        && profile.authorizedSignatory is string
+        && profile.authorizedSignatory.size() <= 120
+        && quotationDefaults is map
+        && quotationDefaults.keys().hasOnly(['scopeInclusions', 'termsAndConditions'])
+        && quotationDefaults.scopeInclusions is string
+        && quotationDefaults.scopeInclusions.size() <= 10000
+        && quotationDefaults.termsAndConditions is string
+        && quotationDefaults.termsAndConditions.size() <= 10000;
+    }
+
     function validSeatChange(data, tenant) {
       let memberPath = /databases/$(database)/documents/users/$(data.userId);
       let wasActive = exists(memberPath) && get(memberPath).data.active == true;
@@ -428,6 +472,48 @@ service cloud.firestore {
         && ((!exists(sequencePath) && data.sequence == 1)
           || (exists(sequencePath)
             && get(sequencePath).data.value + 1 == data.sequence));
+    }
+
+    function validQuotationSequenceWrite(data, tenant) {
+      let quotationPath = /databases/$(database)/documents/quotations/$(data.latestQuotationId);
+      return data.keys().hasOnly(['tenantId', 'value', 'latestQuotationId', 'updatedAt'])
+        && data.value is int
+        && data.value > 0
+        && data.latestQuotationId is string
+        && existsAfter(quotationPath)
+        && getAfter(quotationPath).data.tenantId == tenant
+        && getAfter(quotationPath).data.sequence == data.value;
+    }
+
+    function validQuotationSequenceIssue(data, quotationId) {
+      let sequencePath = /databases/$(database)/documents/quotationSequences/$(data.tenantId);
+      return data.sequence is int
+        && data.sequence > 0
+        && data.quotationNumber is string
+        && data.quotationNumber.matches('Q-[0-9]{3,}')
+        && existsAfter(sequencePath)
+        && getAfter(sequencePath).data.tenantId == data.tenantId
+        && getAfter(sequencePath).data.latestQuotationId == quotationId
+        && getAfter(sequencePath).data.value == data.sequence
+        && ((!exists(sequencePath) && data.sequence == 1)
+          || (exists(sequencePath)
+            && get(sequencePath).data.value + 1 == data.sequence));
+    }
+
+    function validQuotationStatusTransition(previous, next) {
+      return previous == 'Draft' && next in ['Pending Approval', 'Approved', 'Cancelled']
+        || previous == 'Pending Approval' && next in ['Approved', 'Draft', 'Cancelled']
+        || previous == 'Approved' && next in ['Sent', 'Cancelled', 'Expired']
+        || previous in ['Sent', 'Viewed'] && next in [
+          'Sent', 'Under Negotiation', 'Revision Requested', 'Accepted',
+          'Rejected', 'Expired', 'Cancelled'
+        ]
+        || previous == 'Under Negotiation' && next in [
+          'Sent', 'Revision Requested', 'Accepted', 'Rejected', 'Expired', 'Cancelled'
+        ]
+        || previous == 'Revision Requested' && next in ['Revised', 'Cancelled']
+        || previous in ['Accepted', 'Advance Pending', 'Confirmed']
+          && next in ['Converted to Project', 'Cancelled'];
     }
 
     function collectionAllowed(collection) {
@@ -479,14 +565,16 @@ service cloud.firestore {
           && currentTenant() == workspaceId
           && isManagerOrAdmin()
           && validWorkspaceSeatUpdate(workspaceId))
-        || validWorkspaceQuotationLogoUpdate(workspaceId);
+        || validWorkspaceQuotationLogoUpdate(workspaceId)
+        || validWorkspaceCompanyProfileUpdate(workspaceId);
     }
 
     match /tenantDirectory/{workspaceId} {
       allow get, list: if isSuperAdmin();
       allow create: if validNewDirectory(request.resource.data, workspaceId);
       allow update: if validDirectorySubscriptionUpdate(request.resource.data, workspaceId)
-        || validDirectorySeatUpdate(request.resource.data, workspaceId);
+        || validDirectorySeatUpdate(request.resource.data, workspaceId)
+        || validDirectoryCompanyNameUpdate(request.resource.data, workspaceId);
       allow delete: if false;
     }
 
@@ -590,6 +678,31 @@ service cloud.firestore {
         && request.resource.data.financialYear == resource.data.financialYear
         && request.resource.data.value == resource.data.value + 1
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['value', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /quotationSequences/{tenantId} {
+      allow get: if isSuperAdmin()
+        || hasActiveProfile() && tenantId == currentTenant();
+      allow list: if false;
+      allow create: if hasActiveProfile()
+        && collectionAllowed('quotations')
+        && validTenant(request.resource.data)
+        && (isSuperAdmin() || tenantId == currentTenant())
+        && request.resource.data.tenantId == tenantId
+        && request.resource.data.value == 1
+        && validQuotationSequenceWrite(request.resource.data, tenantId);
+      allow update: if hasActiveProfile()
+        && collectionAllowed('quotations')
+        && validTenant(resource.data)
+        && validTenant(request.resource.data)
+        && tenantId == resource.data.tenantId
+        && request.resource.data.tenantId == resource.data.tenantId
+        && (isSuperAdmin() || tenantId == currentTenant())
+        && request.resource.data.value == resource.data.value + 1
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['value', 'latestQuotationId', 'updatedAt'])
+        && validQuotationSequenceWrite(request.resource.data, tenantId);
       allow delete: if false;
     }
 
@@ -720,11 +833,16 @@ service cloud.firestore {
 
       allow create: if isSuperAdmin()
           && collection in [
-            'leads', 'followups', 'quotations', 'salesOrders', 'installations',
+            'leads', 'followups', 'salesOrders', 'installations',
             'surveys', 'subsidies', 'loans', 'inventory', 'catalog', 'solarKits',
             'stockMovements', 'amcs', 'serviceTickets', 'history'
           ]
           && validTenant(request.resource.data)
+        || collection == 'quotations'
+          && isSuperAdmin()
+          && validTenant(request.resource.data)
+          && request.resource.data.status in ['Draft', 'Pending Approval']
+          && validQuotationSequenceIssue(request.resource.data, recordId)
         || collection == 'catalog'
           && validTenant(request.resource.data)
           && isManagerOrAdmin()
@@ -754,15 +872,19 @@ service cloud.firestore {
           && historyFeatureMatches(request.resource.data)
           && planAllows(request.resource.data.feature)
           && canAccessRecord(request.resource.data)
+        || collection == 'quotations'
+          && canCreateRecord(collection)
+          && request.resource.data.status in ['Draft', 'Pending Approval']
+          && validQuotationSequenceIssue(request.resource.data, recordId)
         || collection in [
-          'leads', 'followups', 'quotations', 'salesOrders', 'installations',
+          'leads', 'followups', 'salesOrders', 'installations',
           'surveys', 'subsidies', 'loans', 'amcs', 'serviceTickets'
         ]
           && canCreateRecord(collection);
 
       allow update: if isSuperAdmin()
           && collection in [
-            'leads', 'followups', 'quotations', 'salesOrders', 'installations',
+            'leads', 'followups', 'salesOrders', 'installations',
             'surveys', 'subsidies', 'loans', 'inventory', 'catalog', 'solarKits',
             'stockMovements', 'amcs', 'serviceTickets', 'history'
           ]
@@ -797,8 +919,22 @@ service cloud.firestore {
           && validTenant(request.resource.data)
           && request.resource.data.tenantId == resource.data.tenantId
           && isManagerOrAdmin()
+        || collection == 'quotations'
+          && collectionAllowed('quotations')
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && canAccessRecord(resource.data)
+          && (isManagerOrAdmin() || request.resource.data.assignedTo == request.auth.uid)
+          && (resource.data.status == request.resource.data.status
+            || validQuotationStatusTransition(resource.data.status, request.resource.data.status))
+          && (request.resource.data.status != 'Approved'
+            || isSuperAdmin()
+            || isManagerOrAdmin())
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['sequence', 'quotationNumber'])
         || collection in [
-          'leads', 'followups', 'quotations', 'salesOrders', 'installations',
+          'leads', 'followups', 'salesOrders', 'installations',
           'surveys', 'subsidies', 'loans', 'amcs', 'serviceTickets'
         ]
           && collectionAllowed(collection)

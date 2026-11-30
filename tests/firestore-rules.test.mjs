@@ -550,6 +550,36 @@ test('allows only a tenant Business Owner to manage the quotation logo', async (
   }));
 });
 
+test('allows only a tenant Business Owner to update company profile and quotation defaults', async () => {
+  const ownerDb = testEnv.authenticatedContext('owner-a').firestore();
+  const managerDb = testEnv.authenticatedContext('sales-manager-a').firestore();
+  const profile = {
+    address: '1 Solar Street', phone: '+91 9876543210', email: 'office@example.com',
+    gstin: 'GSTIN123', authorizedSignatory: 'A. Owner'
+  };
+  const quotationDefaults = {
+    scopeInclusions: 'Supply and installation included.',
+    termsAndConditions: 'Valid for 30 days.'
+  };
+  const updatedAt = new Date().toISOString();
+  const batch = writeBatch(ownerDb);
+  batch.update(doc(ownerDb, 'workspaces/tenant-a'), {
+    name: 'Updated Company', companyProfile: profile, quotationDefaults, updatedAt
+  });
+  batch.update(doc(ownerDb, 'tenantDirectory/tenant-a'), {
+    name: 'Updated Company', updatedAt
+  });
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(doc(ownerDb, 'workspaces/tenant-a'))).data().quotationDefaults.scopeInclusions,
+    quotationDefaults.scopeInclusions);
+  await assertFails(updateDoc(doc(managerDb, 'workspaces/tenant-a'), {
+    companyProfile: profile, quotationDefaults, updatedAt
+  }));
+  await assertFails(updateDoc(doc(ownerDb, 'workspaces/tenant-a'), {
+    companyProfile: { ...profile, address: 'x'.repeat(501) }, quotationDefaults, updatedAt
+  }));
+});
+
 test('shares solar kits within a tenant and limits kit management to managers', async () => {
   const ownerA = testEnv.authenticatedContext('owner-a').firestore();
   const ownerB = testEnv.authenticatedContext('owner-b').firestore();
@@ -679,6 +709,56 @@ test('requires a finance sequence when issuing invoices and freezes issued recor
   }));
   await assertFails(updateDoc(invoiceRef, { totalAmount: 1 }));
   await assertFails(updateDoc(sequenceRef, { value: 3 }));
+});
+
+test('requires a tenant-scoped sequence and enforces quotation status transitions', async () => {
+  const db = testEnv.authenticatedContext('owner-b').firestore();
+  const quotationRef = doc(db, 'quotations/sequence-quotation-b');
+  const sequenceRef = doc(db, 'quotationSequences/tenant-b');
+  const quotation = {
+    tenantId: 'tenant-b',
+    assignedTo: 'owner-b',
+    createdBy: 'owner-b',
+    createdAt: new Date().toISOString(),
+    status: 'Draft',
+    sequence: 1,
+    quotationNumber: 'Q-001'
+  };
+
+  await assertFails(setDoc(quotationRef, quotation));
+  await assertSucceeds(runTransaction(db, async transaction => {
+    transaction.set(sequenceRef, {
+      tenantId: 'tenant-b',
+      value: 1,
+      latestQuotationId: 'sequence-quotation-b',
+      updatedAt: new Date().toISOString()
+    });
+    transaction.set(quotationRef, quotation);
+  }));
+  await assertFails(updateDoc(quotationRef, { status: 'Sent' }));
+  await assertSucceeds(updateDoc(quotationRef, { status: 'Approved' }));
+  await assertSucceeds(updateDoc(quotationRef, { status: 'Sent' }));
+  await assertFails(updateDoc(sequenceRef, { value: 3 }));
+});
+
+test('restricts quotation approval to managers and blocks skipped lifecycle steps', async () => {
+  const quotationRef = doc(testEnv.authenticatedContext('sales-executive-a').firestore(), 'quotations/status-quotation-a');
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'quotations/status-quotation-a'), {
+      tenantId: 'tenant-a',
+      assignedTo: 'sales-executive-a',
+      createdBy: 'owner-a',
+      status: 'Draft'
+    });
+  });
+
+  await assertFails(updateDoc(quotationRef, { status: 'Approved' }));
+  await assertFails(updateDoc(quotationRef, { status: 'Sent' }));
+  await assertSucceeds(updateDoc(
+    doc(testEnv.authenticatedContext('owner-a').firestore(), 'quotations/status-quotation-a'),
+    { status: 'Approved' }
+  ));
+  await assertSucceeds(updateDoc(quotationRef, { status: 'Sent' }));
 });
 
 test('keeps finance documents tenant-isolated and confirmed payments immutable', async () => {

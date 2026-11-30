@@ -274,6 +274,82 @@ const SOLAR_CASES = [
   }
 ];
 
+const ADDITIONAL_SOLAR_CASES = [
+  ['OFFGRID-5-12KW-3PH', 'Off-grid', 'Hybrid', 'NDCR', 640, 5, 5.12, 8, 5, 'Three Phase', 1, [328325, 373976, 401036, 422298, 428741], 'CP HYB PRICE LIST - N-DCR-640.pdf, page 1, row 3', '5.12 kW, 8 × 640 Wp, 5 kW three-phase hybrid inverter, 51 V 100 Ah × 1 battery'],
+  ['OFFGRID-8-32KW', 'Off-grid', 'Hybrid', 'NDCR', 640, 8, 8.32, 13, 8, 'Three Phase', 1, [395344, 451885, 496598, 526105, 535619], 'CP HYB PRICE LIST - N-DCR-640.pdf, page 1, row 4', '8.32 kW, 13 × 640 Wp, 8 kW three-phase hybrid inverter, 51 V 100 Ah × 1 battery'],
+  ['OFFGRID-15-36KW', 'Off-grid', 'Hybrid', 'NDCR', 640, 15, 15.36, 24, 15, 'Three Phase', 2, [641326, 711753, 795537, 854682, 873558], 'CP HYB PRICE LIST - N-DCR-640.pdf, page 1, row 6', '15.36 kW, 24 × 640 Wp, 15 kW three-phase hybrid inverter, 51 V 100 Ah × 2 batteries'],
+  ['OFFGRID-DCR-8-4KW', 'Off-grid', 'Hybrid', 'DCR', 600, 8, 8.4, 14, 8, 'Three Phase', 1, [492744, 549285, 592413, 623807, 633321], 'CP HYB PRICE LIST - DCR-600.pdf, page 1, row 4', '8.4 kW, 14 × 600 Wp, 8 kW three-phase hybrid inverter, 51 V 100 Ah × 1 battery'],
+  ['ONGRID-DCR-2-4KW', 'On-grid', 'On-grid', 'DCR', 600, 2, 2.4, 4, 2, 'Single Phase', 0, [88471, 122977, 138958, 148925, 152549], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 1, row 1', '2.4 kW, 4 × 600 Wp, 2 kW single-phase inverter'],
+  ['ONGRID-DCR-4-2KW-1PH', 'On-grid', 'On-grid', 'DCR', 600, 4, 4.2, 7, 4, 'Single Phase', 0, [146117, 179616, 203400, 220841, 227385], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 1, row 3', '4.2 kW, 7 × 600 Wp, 4 kW single-phase inverter'],
+  ['ONGRID-DCR-4-2KW-3PH', 'On-grid', 'On-grid', 'DCR', 600, 4, 4.2, 7, 4, 'Three Phase', 0, [166572, 213403, 235916, 252565, 259700], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 1, row 4', '4.2 kW, 7 × 600 Wp, 4 kW three-phase inverter'],
+  ['ONGRID-DCR-6KW', 'On-grid', 'On-grid', 'DCR', 600, 6, 6, 10, 6, 'Three Phase', 0, [224270, 272039, 306015, 329548, 337224], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 1, row 9', '6.0 kW, 10 × 600 Wp, 6 kW three-phase inverter'],
+  ['ONGRID-DCR-7-2KW', 'On-grid', 'On-grid', 'DCR', 600, 8, 7.2, 12, 8, 'Three Phase', 0, [258361, 307036, 356884, 384644, 395844], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 2, row 10', '7.2 kW, 12 × 600 Wp, 8 kW three-phase inverter'],
+  ['ONGRID-DCR-8-4KW', 'On-grid', 'On-grid', 'DCR', 600, 8, 8.4, 14, 8, 'Three Phase', 0, [293882, 349636, 398889, 433546, 444116], 'CP ONGRID PRICE LIST - SUBSIDY -600WP.pdf, page 2, row 11', '8.4 kW, 14 × 600 Wp, 8 kW three-phase inverter'],
+  ['ONGRID-2-56KW', 'On-grid', 'On-grid', 'NDCR', 640, 2, 2.56, 4, 2, 'Single Phase', 0, [63624, 99010, 115117, 125748, 129614], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 1', '2.56 kW, 4 × 640 Wp, 2 kW single-phase inverter'],
+  ['ONGRID-4-48KW-1PH', 'On-grid', 'On-grid', 'NDCR', 640, 4, 4.48, 7, 4, 'Single Phase', 0, [102634, 136133, 161502, 180106, 187073], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 3', '4.48 kW, 7 × 640 Wp, 4 kW single-phase inverter'],
+  ['ONGRID-4-48KW-3PH', 'On-grid', 'On-grid', 'NDCR', 640, 4, 4.48, 7, 4, 'Three Phase', 0, [125605, 170977, 196435, 212623, 221804], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 5', '4.48 kW, 7 × 640 Wp, 4 kW three-phase inverter'],
+  ['ONGRID-5-12KW-3PH', 'On-grid', 'On-grid', 'NDCR', 640, 5, 5.12, 8, 5, 'Three Phase', 0, [147147, 192298, 224916, 252460, 259708], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 7', '5.12 kW, 8 × 640 Wp, 5 kW three-phase inverter'],
+  ['ONGRID-6-4KW', 'On-grid', 'On-grid', 'NDCR', 640, 6, 6.4, 10, 6, 'Three Phase', 0, [162151, 209919, 246161, 256254, 279534], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 8', '6.4 kW, 10 × 640 Wp, 6 kW three-phase inverter'],
+  ['ONGRID-7-68KW', 'On-grid', 'On-grid', 'NDCR', 640, 8, 7.68, 12, 8, 'Three Phase', 0, [183818, 234380, 285059, 316952, 326616], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 9', '7.68 kW, 12 × 640 Wp, 8 kW three-phase inverter'],
+  ['ONGRID-8-32KW', 'On-grid', 'On-grid', 'NDCR', 640, 8, 8.32, 13, 8, 'Three Phase', 0, [196482, 250096, 301036, 335360, 346145], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 10', '8.32 kW, 13 × 640 Wp, 8 kW three-phase inverter'],
+  ['ONGRID-9-6KW', 'On-grid', 'On-grid', 'NDCR', 640, 8, 9.6, 15, 8, 'Three Phase', 0, [217349, 276047, 329503, 366878, 378204], 'CP ONGRID PRICE LIST -N SUBSIDY -640WP.pdf, page 1, row 11', '9.6 kW, 15 × 640 Wp, 8 kW three-phase inverter']
+].map(([id, systemType, sourceSystemType, panelClassification, panelWattageWp, nominalCapacityKw, actualSolarCapacityKw, panelQuantity, inverterCapacityKw, phase, batteryQuantity, prices, source, row]) => ({
+  id,
+  systemType,
+  ...(sourceSystemType === 'Hybrid' ? { sourceSystemType } : {}),
+  panelClassification,
+  panelWattageWp,
+  nominalCapacityKw,
+  actualSolarCapacityKw,
+  panelQuantity,
+  inverterCapacityKw,
+  phase,
+  ...(batteryQuantity ? { batteryVoltage: 51, batteryCapacityAh: 100, batteryQuantity } : {}),
+  prices,
+  source,
+  row
+}));
+
+const ALL_SOLAR_CASES = [...SOLAR_CASES, ...ADDITIONAL_SOLAR_CASES];
+
+const PARTNER_PRICES = {
+  'ONGRID-3KW': [69820, 98901, 116175, 128256, 132649],
+  'ONGRID-5KW': [102788, 137086, 163443, 182772, 189801],
+  'ONGRID-10KW': [207074, 260436, 311450, 345426, 355722],
+  'OFFGRID-3KW': [192765, 225842, 243413, 257324, 259887],
+  'OFFGRID-5KW': [233396, 264905, 292434, 311763, 317620],
+  'OFFGRID-10KW': [396386, 449667, 498649, 536703, 548234],
+  'ONGRID-DCR-3KW': [98056, 127938, 143382, 154707, 158826],
+  'ONGRID-DCR-4-8KW-1PH': [147966, 178419, 203130, 221251, 228206],
+  'ONGRID-DCR-4-8KW-3PH': [169577, 209920, 233201, 251631, 260417],
+  'ONGRID-DCR-5-4KW-1PH': [168792, 203779, 228306, 253909, 261940],
+  'ONGRID-DCR-5-4KW-3PH': [184595, 225642, 253441, 276916, 283093],
+  'ONGRID-DCR-9KW': [282298, 335659, 381991, 415968, 426264],
+  'OFFGRID-DCR-3KW': [221001, 254078, 270551, 281877, 285995],
+  'OFFGRID-DCR-5-4KW-1PH': [278573, 310083, 335891, 354012, 359503],
+  'OFFGRID-DCR-5-4KW-3PH': [343654, 385155, 408218, 426339, 431831],
+  'OFFGRID-DCR-10KW': [501873, 555155, 604164, 642671, 654339],
+  'OFFGRID-DCR-15KW': [733689, 797713, 869785, 926413, 943573],
+  'OFFGRID-5-12KW-3PH': [298477, 339978, 364578, 383907, 389765],
+  'OFFGRID-8-32KW': [359403, 410804, 451453, 478277, 486926],
+  'OFFGRID-15-36KW': [583024, 647048, 723215, 776983, 794143],
+  'OFFGRID-DCR-8-4KW': [447949, 499350, 538557, 567098, 575746],
+  'ONGRID-DCR-2-4KW': [80428, 111797, 126326, 135386, 138681],
+  'ONGRID-DCR-4-2KW-1PH': [132834, 163287, 184909, 200765, 206714],
+  'ONGRID-DCR-4-2KW-3PH': [151429, 194003, 214469, 229604, 236091],
+  'ONGRID-DCR-6KW': [203882, 247308, 278196, 299589, 306567],
+  'ONGRID-DCR-7-2KW': [234874, 279124, 324440, 349676, 359858],
+  'ONGRID-DCR-8-4KW': [267166, 317851, 362627, 394132, 403742],
+  'ONGRID-2-56KW': [57840, 90009, 104652, 114317, 117831],
+  'ONGRID-4-48KW-1PH': [93304, 123757, 146820, 163733, 170066],
+  'ONGRID-4-48KW-3PH': [114187, 155434, 178577, 193293, 201640],
+  'ONGRID-5-12KW-3PH': [133770, 174817, 204469, 229509, 236099],
+  'ONGRID-6-4KW': [147410, 190836, 223783, 232958, 254122],
+  'ONGRID-7-68KW': [167107, 213073, 259144, 288138, 296924],
+  'ONGRID-8-32KW': [178620, 227360, 273669, 304873, 314677],
+  'ONGRID-9-6KW': [197590, 250951, 299549, 333525, 343821]
+};
+
 const PRICE_SCOPES = [
   { id: 'SCOPE-KIT', name: 'Solar Kit Only', supplyScope: 'Solar Kit Only' },
   { id: 'SCOPE-BOS', name: 'Solar Kit + BOS (without structure and I&C)', supplyScope: 'Solar Kit + BOS' },
@@ -293,12 +369,87 @@ function batteryConfiguration(item) {
     : '';
 }
 
+function sourceCableSpecifications(item) {
+  const singlePhase = item.phase === 'Single Phase';
+  return {
+    dcLengthM: 50,
+    dcLabel: '25+25 m',
+    acLengthM: singlePhase ? 70 : 40,
+    acLabel: singlePhase ? '35+35 m' : '40 m',
+    earthLengthM: 80,
+    earthLabel: '80 m'
+  };
+}
+
 function kitItems(item) {
   const items = referenceSolarKitMaterials({
     panelWattageWp: item.panelWattageWp,
     panelQuantity: item.panelQuantity,
     inverterCapacityKw: item.inverterCapacityKw
   });
+  const isHybrid = item.sourceSystemType === 'Hybrid';
+  const singlePhase = item.phase === 'Single Phase';
+  const hasDcdb = !isHybrid || singlePhase;
+  const cableSpecifications = sourceCableSpecifications(item);
+  items[1] = {
+    description: isHybrid ? 'Solar Hybrid Inverter' : 'Solar On-Grid Tie Inverter',
+    make: '',
+    capacity: `${item.inverterCapacityKw}kW ${singlePhase ? 'single phase' : '3phase'} inverter`,
+    quantity: '1 no.'
+  };
+  if (!hasDcdb) items.splice(4, 1);
+  const dcdbIndex = hasDcdb ? 4 : -1;
+  const cableStartIndex = hasDcdb ? 5 : 4;
+  items[cableStartIndex] = {
+    description: 'DC cables',
+    make: 'Polycab/Siechem',
+    capacity: cableSpecifications.dcLabel,
+    quantity: `${cableSpecifications.dcLengthM} m`
+  };
+  items[cableStartIndex + 1] = {
+    description: 'AC cables',
+    make: 'Polycab/Siechem',
+    capacity: cableSpecifications.acLabel,
+    quantity: `${cableSpecifications.acLengthM} m`
+  };
+  items[cableStartIndex + 2] = {
+    description: 'Earthing Kits / Earth bit',
+    make: 'Gravin',
+    capacity: 'As per design',
+    quantity: '3 nos.'
+  };
+  items[cableStartIndex + 3] = {
+    description: 'Other accessories (bolt, nut, connectors, etc.)',
+    make: '',
+    capacity: 'As per design',
+    quantity: '1 lot'
+  };
+  items.splice(cableStartIndex + 2, 0, {
+    description: 'Earth cable',
+    make: '',
+    capacity: cableSpecifications.earthLabel,
+    quantity: `${cableSpecifications.earthLengthM} m`
+  }, {
+    description: 'Lightning arrester, 1 m without mast',
+    make: '',
+    capacity: '1 m without mast',
+    quantity: '1 no.'
+  });
+  items.splice(4, 0, {
+    description: 'AC distribution box (ACDB)',
+    make: '',
+    capacity: 'As per design',
+    quantity: '1 no.'
+  });
+  if (dcdbIndex >= 0) {
+    items[5] = {
+      description: 'DC Combiner Box (DCDB)',
+      make: 'SWIFT Europa',
+      capacity: 'As per design',
+      quantity: '1 no.'
+    };
+  }
+  items.splice(3, 1);
   if (item.batteryQuantity) {
     items.push({
       description: `${item.batteryVoltage} V ${item.batteryCapacityAh} Ah battery`,
@@ -386,7 +537,7 @@ const MATERIALS = [
   },
   {
     id: 'DEMO-MAT-DCDB', materialCategory: 'DC Combiner Box', description: 'Dc Combiner Box',
-    make: 'SWIFT Europa', capacity: 'As per design', uom: '', systemCompatibility: 'Both', customerUnitPrice: 8500
+    make: 'SWIFT Europa', capacity: 'As per design', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 8500
   },
   {
     id: 'DEMO-MAT-ACDB', materialCategory: 'AC Distribution Box', description: 'AC distribution box (ACDB)',
@@ -394,22 +545,22 @@ const MATERIALS = [
   },
   {
     id: 'DEMO-MAT-DC-CABLE', materialCategory: 'DC Cable', description: 'DC cables',
-    make: 'Polycab/Siechem', capacity: 'As per design', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 110
+    make: 'Polycab/Siechem', capacity: '25+25 m', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 110
   },
   {
     id: 'DEMO-MAT-AC-CABLE', materialCategory: 'AC Cable', description: 'AC cables',
-    make: 'Polycab/Siechem', capacity: 'As per design', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 145
+    make: 'Polycab/Siechem', capacity: 'Single phase: 35+35 m; three phase: 40 m', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 145
   },
   {
     id: 'DEMO-MAT-EARTHING-KIT', materialCategory: 'Earthing Kit', description: 'Earthing Kits',
-    make: 'Gravin', capacity: 'As per design', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 4500
+    make: 'Gravin', capacity: '3 Nos.', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 4500
   },
   {
     id: 'DEMO-MAT-EARTH-CABLE', materialCategory: 'Earthing Cable', description: 'Earth cable',
     make: '', capacity: '80 m', uom: 'm', systemCompatibility: 'Both', customerUnitPrice: 75
   },
   {
-    id: 'DEMO-MAT-LIGHTNING-ARRESTER', materialCategory: 'Lightning Arrester', description: 'Lightning arrester',
+    id: 'DEMO-MAT-LIGHTNING-ARRESTER', materialCategory: 'Lightning Arrester', description: 'Lightning arrester, 1 m without mast',
     make: '', capacity: '1 m without mast', uom: 'Nos.', systemCompatibility: 'Both', customerUnitPrice: 6800
   },
   {
@@ -456,6 +607,7 @@ function bomItems(item, scope = PRICE_SCOPES[0]) {
   const inverterPhase = item.phase === 'Single Phase' ? '1PH' : '3PH';
   const inverterMaterialId = `DEMO-MAT-INV-${inverterSystem}-${item.inverterCapacityKw}-${inverterPhase}`;
   const includesBos = scope.id !== 'SCOPE-KIT';
+  const cableSpecifications = sourceCableSpecifications(item);
   const hasDcdb = !isHybridSystem || item.phase === 'Single Phase';
   const items = [
     {
@@ -524,8 +676,9 @@ function bomItems(item, scope = PRICE_SCOPES[0]) {
       id: `${item.id}-DCDB`,
       materialId: 'DEMO-MAT-DCDB',
       description: 'Dc Combiner Box',
-      quantityMode: 'Design',
-      mandatory: false,
+      quantityMode: 'Fixed',
+      quantity: 1,
+      mandatory: true,
       displayOrder: 5
     });
   }
@@ -535,8 +688,9 @@ function bomItems(item, scope = PRICE_SCOPES[0]) {
         id: `${item.id}-DC-CABLE`,
         materialId: 'DEMO-MAT-DC-CABLE',
         description: 'DC cables',
+        capacity: cableSpecifications.dcLabel,
         quantityMode: 'Fixed',
-        quantity: 50,
+        quantity: cableSpecifications.dcLengthM,
         mandatory: true,
         displayOrder: 6
       },
@@ -544,8 +698,9 @@ function bomItems(item, scope = PRICE_SCOPES[0]) {
         id: `${item.id}-AC-CABLE`,
         materialId: 'DEMO-MAT-AC-CABLE',
         description: 'AC cables',
+        capacity: cableSpecifications.acLabel,
         quantityMode: 'Fixed',
-        quantity: item.phase === 'Single Phase' ? 70 : 40,
+        quantity: cableSpecifications.acLengthM,
         mandatory: true,
         displayOrder: 7
       },
@@ -553,8 +708,9 @@ function bomItems(item, scope = PRICE_SCOPES[0]) {
         id: `${item.id}-EARTH-CABLE`,
         materialId: 'DEMO-MAT-EARTH-CABLE',
         description: 'Earth cable',
+        capacity: cableSpecifications.earthLabel,
         quantityMode: 'Fixed',
-        quantity: 80,
+        quantity: cableSpecifications.earthLengthM,
         mandatory: true,
         displayOrder: 8
       },
@@ -638,6 +794,7 @@ function createSolarPackage(item, scope, category, price, createdAt) {
     structureName: scope.name,
     supplyScope: scope.supplyScope,
     bomTemplateId: `DEMO-BOM-${item.id}${categorySuffix}${scopeSuffix}`,
+    channelPartnerPrice: PARTNER_PRICES[item.id][PRICE_SCOPES.indexOf(scope)],
     customerSellingPrice: sellingPrice,
     gstProfileId: scope.id === 'SCOPE-KIT' ? 'DEMO-GST-SOLAR-KIT' : 'DEMO-GST-COMPLETE-PROJECT',
     gstInclusion: 'Exclusive',
@@ -658,44 +815,12 @@ function createSolarPackage(item, scope, category, price, createdAt) {
 
 export function createDemoSolarData(createdAt = new Date().toISOString()) {
   const configurations = createDefaultQuotationConfigurations(createdAt);
-  configurations.demoMaterialMasterVersion = 4;
-  const createMaterialRecord = material => ({
-    id: material.id,
-    materialCode: material.id,
-    materialCategory: material.materialCategory,
-    productCategory: 'Standard',
-    pricingBasis: material.pricingBasis || defaultMaterialPricingBasis(material.materialCategory),
-    description: material.description,
-    make: material.make || '',
-    model: '',
-    capacity: material.capacity || '',
-    capacityKwp: material.capacityKwp ?? '',
-    capacityKwh: material.capacityKwh ?? '',
-    specification: '',
-    uom: material.uom ?? 'Nos.',
-    panelClassification: material.panelClassification || '',
-    systemCompatibility: material.systemCompatibility || 'Both',
-    productWarranty: '',
-    performanceWarranty: '',
-    customerUnitPrice: material.customerUnitPrice ?? 0,
-    pricingNote: material.pricingNote || 'Illustrative demo test selling rate; not a supplier quote.',
-    displayInQuotation: true,
-    status: 'Active',
-    shared: true,
-    createdAt
-  });
-  configurations.materialMaster = MATERIALS.map(createMaterialRecord).concat([...new Map(SOLAR_CASES.map(item => {
-    const material = inverterMaterial(item, createdAt);
-    return [material.id, material];
-  })).values()].map(createMaterialRecord));
-  configurations.systemConfigurations = SOLAR_CASES.map(item => systemConfiguration(item, createdAt));
-  const categories = configurations.kitCategories.filter(item => item.status === 'Active');
-  configurations.bomTemplates = SOLAR_CASES.flatMap(item =>
-    categories.flatMap(category => PRICE_SCOPES.map(scope => createBom(item, scope, category, createdAt))));
+  configurations.demoMaterialMasterVersion = 8;
+  configurations.materialMaster = [];
+  configurations.systemConfigurations = ALL_SOLAR_CASES.map(item => systemConfiguration(item, createdAt));
+  configurations.bomTemplates = [];
   configurations.customerPriceBooks = [];
-  configurations.solarPackages = SOLAR_CASES.flatMap(item =>
-    categories.flatMap(category => PRICE_SCOPES.map((scope, index) =>
-      createSolarPackage(item, scope, category, item.prices[index], createdAt))));
+  configurations.solarPackages = [];
   configurations.paymentTemplates = configurations.paymentTemplates.map(template => ({
     ...template,
     status: 'Active'
@@ -731,7 +856,7 @@ export function createDemoSolarData(createdAt = new Date().toISOString()) {
     }
   );
   return {
-    solarKits: SOLAR_CASES.map(item => createKit(item, createdAt)),
+    solarKits: ALL_SOLAR_CASES.map(item => createKit(item, createdAt)),
     configurations
   };
 }
