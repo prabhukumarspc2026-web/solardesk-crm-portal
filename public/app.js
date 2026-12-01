@@ -228,6 +228,8 @@ function seed(){
   {id:'SKU-3KW-NDCR-PANEL',materialId:'DEMO-MAT-PV-640',name:'640 Wp Solar Panel (NDCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:640,panelClassification:'NDCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
   {id:'SKU-3KW-DCR-PANEL',materialId:'DEMO-MAT-PV-600',name:'600 Wp Solar Panel (DCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:600,panelClassification:'DCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
   {id:'SKU-3KW-INV-ONGRID-SP',materialId:'DEMO-MAT-INV-ONGRID-3-1PH',name:'Single-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:3,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-5KW-INV-ONGRID-SP',materialId:'DEMO-MAT-INV-ONGRID-5-1PH',name:'5 kW Single-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:5,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
+  {id:'SKU-5KW-INV-ONGRID-3PH',materialId:'DEMO-MAT-INV-ONGRID-5-3PH',name:'5 kW Three-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:5,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
   {id:'SKU-3KW-MONITORING',materialId:'DEMO-MAT-MONITORING',name:'Monitoring Device',category:'Balance of System',solarCapacityKw:3,brand:'EVVO',unit:'piece',quantityPerSystem:1},
   {id:'SKU-3KW-ACDB',materialId:'DEMO-MAT-ACDB',name:'AC Distribution Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
   {id:'SKU-3KW-DCDB',materialId:'DEMO-MAT-DCDB',name:'DC Combiner Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
@@ -354,6 +356,7 @@ function mergeDemoQuotationConfigurations(configurations,defaults){
   configurations.customerPriceBooks=[];
   configurations.demoMaterialMasterVersion=8;
  }
+ if(Number(configurations.demoMaterialMasterVersion||0)<9)configurations.demoMaterialMasterVersion=9;
  for(const module of QUOTATION_CONFIG_MODULES){
   const collection=module.collection,records=configurations[collection]||[];
   for(const record of defaults[collection]||[]){
@@ -402,7 +405,7 @@ function mergeDemoCatalogProducts(configurations,defaults){
   'SKU-3KW-LIGHTNING-ARRESTER':['Lightning Arrester · 3 kW System','Lightning Arrester'],
   'SKU-3KW-ACCESSORIES':['Solar BOS Accessories · 3 kW System','Solar BOS Accessories']
  };
- const isSeedProduct=product=>product.id==='SKU-PANEL-550'||String(product.id||'').startsWith('SKU-3KW-');
+ const isSeedProduct=product=>product.id==='SKU-PANEL-550'||String(product.id||'').startsWith('SKU-3KW-')||String(product.id||'').startsWith('SKU-5KW-');
  const catalogFields=['id','name','category','brand','solarCapacityKw','panelCapacityWp','panelClassification',
   'unit','unitRate','gstRate','quantityPerSystem','priceSlabs'];
  for(const product of defaults.inventory||[]){

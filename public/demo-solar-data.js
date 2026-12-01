@@ -813,12 +813,46 @@ function createSolarPackage(item, scope, category, price, createdAt) {
   };
 }
 
+function inventoryBomTemplate(id, name, panelProductId, inverterProductId, systemType, panelClassification, nominalCapacityKw, acCableProductId, createdAt) {
+  const items = [
+    { id: `${id}-PANEL`, productId: panelProductId, quantityMode: 'Formula', formula: 'Panel Quantity', mandatory: true },
+    { id: `${id}-INVERTER`, productId: inverterProductId, quantityMode: 'Formula', formula: 'Inverter Quantity', mandatory: true },
+    { id: `${id}-MONITORING`, productId: 'SKU-3KW-MONITORING', quantityMode: 'Fixed', quantity: 1, mandatory: false },
+    { id: `${id}-ACDB`, productId: 'SKU-3KW-ACDB', quantityMode: 'Fixed', quantity: 1, mandatory: true },
+    { id: `${id}-DCDB`, productId: 'SKU-3KW-DCDB', quantityMode: 'Fixed', quantity: 1, mandatory: true },
+    { id: `${id}-DC-CABLE`, productId: 'SKU-3KW-DC-CABLE', quantityMode: 'Fixed', quantity: 50, mandatory: true },
+    { id: `${id}-AC-CABLE`, productId: acCableProductId, quantityMode: 'Fixed', quantity: acCableProductId.endsWith('3PH') ? 40 : 70, mandatory: true },
+    { id: `${id}-EARTH-CABLE`, productId: 'SKU-3KW-EARTH-CABLE', quantityMode: 'Fixed', quantity: 80, mandatory: true },
+    { id: `${id}-EARTHING`, productId: 'SKU-3KW-EARTHING-KIT', quantityMode: 'Fixed', quantity: 3, mandatory: true },
+    { id: `${id}-LIGHTNING-ARRESTER`, productId: 'SKU-3KW-LIGHTNING-ARRESTER', quantityMode: 'Fixed', quantity: 1, mandatory: true },
+    { id: `${id}-ACCESSORIES`, productId: 'SKU-3KW-ACCESSORIES', quantityMode: 'Fixed', quantity: 1, mandatory: true }
+  ].map((item, index) => ({ ...item, displayOrder: index + 1 }));
+
+  return {
+    id,
+    name,
+    systemType,
+    panelClassification,
+    nominalCapacityKw,
+    items,
+    status: 'Active',
+    shared: true,
+    createdAt,
+    demoNote: 'Illustrative on-grid demo template; confirm equipment compatibility, protection and cable sizing before quoting.'
+  };
+}
+
 export function createDemoSolarData(createdAt = new Date().toISOString()) {
   const configurations = createDefaultQuotationConfigurations(createdAt);
-  configurations.demoMaterialMasterVersion = 8;
+  configurations.demoMaterialMasterVersion = 9;
   configurations.materialMaster = [];
   configurations.systemConfigurations = ALL_SOLAR_CASES.map(item => systemConfiguration(item, createdAt));
-  configurations.bomTemplates = [];
+  configurations.bomTemplates = [
+    inventoryBomTemplate('DEMO-BOM-INVENTORY-ONGRID-DCR-3KW', 'On-grid DCR 3 kW BOM', 'SKU-3KW-DCR-PANEL', 'SKU-3KW-INV-ONGRID-SP', 'On-grid', 'DCR', 3, 'SKU-3KW-AC-CABLE', createdAt),
+    inventoryBomTemplate('DEMO-BOM-INVENTORY-ONGRID-NDCR-3KW', 'On-grid NDCR 3 kW BOM', 'SKU-3KW-NDCR-PANEL', 'SKU-3KW-INV-ONGRID-SP', 'On-grid', 'NDCR', 3, 'SKU-3KW-AC-CABLE', createdAt),
+    inventoryBomTemplate('DEMO-BOM-INVENTORY-ONGRID-DCR-5KW', 'On-grid DCR 5 kW BOM', 'SKU-3KW-DCR-PANEL', 'SKU-5KW-INV-ONGRID-SP', 'On-grid', 'DCR', 5, 'SKU-3KW-AC-CABLE', createdAt),
+    inventoryBomTemplate('DEMO-BOM-INVENTORY-ONGRID-NDCR-5KW', 'On-grid NDCR 5 kW BOM', 'SKU-3KW-NDCR-PANEL', 'SKU-5KW-INV-ONGRID-3PH', 'On-grid', 'NDCR', 5, 'SKU-3KW-AC-CABLE-3PH', createdAt)
+  ];
   configurations.customerPriceBooks = [];
   configurations.solarPackages = [];
   configurations.paymentTemplates = configurations.paymentTemplates.map(template => ({
