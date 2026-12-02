@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   QUOTATION_STATUSES,
   bookingAdvanceVerified,
+  canCollectProjectPayment,
   canTransitionQuotation,
   normalizeQuotationStatus,
   quotationTransitions,
@@ -41,4 +42,25 @@ test('requires a verified booking advance and ignores unrelated or mismatched pa
   assert.equal(bookingAdvanceVerified(payments, 'lead-1', order, quote), false);
   payments.push({ leadId: 'lead-1', status: 'Verified', kind: 'Advance', amount: 5000, salesOrderId: 'order-1', quotationId: 'quote-1' });
   assert.equal(bookingAdvanceVerified(payments, 'lead-1', order, quote), true);
+});
+
+test('gates dispatch and final payments on completed project stages', () => {
+  const project = {
+    status: 'Material Dispatch',
+    milestones: [
+      { name: 'Material Dispatch', status: 'In Progress' },
+      { name: 'Commissioning', status: 'Pending' }
+    ]
+  };
+
+  assert.equal(canCollectProjectPayment('Material Dispatch', project), false);
+  assert.equal(canCollectProjectPayment('Final Payment', project), false);
+  assert.equal(canCollectProjectPayment('Advance', project), true);
+  project.milestones[0].status = 'Completed';
+  project.status = 'Structure Installation';
+  assert.equal(canCollectProjectPayment('Before Material Dispatch', project), true);
+  assert.equal(canCollectProjectPayment('Final Payment', project), false);
+  project.milestones[1].status = 'Completed';
+  assert.equal(canCollectProjectPayment('Final Payment', project), true);
+  assert.equal(canCollectProjectPayment('Final Payment', null), false);
 });

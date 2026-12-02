@@ -1,6 +1,8 @@
 import { createDefaultQuotationConfigurations, defaultMaterialPricingBasis } from './quotation-config.js';
 import { referenceSolarKitMaterials } from './solar-kits.js';
 
+const DEMO_GST_RATE = 8.9;
+
 const SOLAR_CASES = [
   {
     id: 'ONGRID-3KW',
@@ -840,6 +842,54 @@ function inventoryBomTemplate(id, name, panelProductId, inverterProductId, syste
     createdAt,
     demoNote: 'Illustrative on-grid demo template; confirm equipment compatibility, protection and cable sizing before quoting.'
   };
+}
+
+function demoInventoryPriceSlabs(rates) {
+  return [
+    { minimumQuantity: 1, maximumQuantity: 5, pricePerKw: rates[0] },
+    { minimumQuantity: 5.01, maximumQuantity: 10, pricePerKw: rates[1] },
+    { minimumQuantity: 10.01, maximumQuantity: 25, pricePerKw: rates[2] }
+  ];
+}
+
+export function createDemoInventoryProducts(demoSolarData) {
+  const products = [
+    { id: 'SKU-PANEL-550', name: '550W Mono PERC Solar Panel', category: 'Solar Panel', brand: 'EVVO', panelCapacityWp: 550, panelClassification: '', unit: 'piece', quantityPerSystem: 1, unitRate: 11750, priceSlabs: demoInventoryPriceSlabs([21100, 20200, 19400]), quantity: 96 },
+    { id: 'SKU-3KW-NDCR-PANEL', materialId: 'DEMO-MAT-PV-640', name: '640 Wp Solar Panel (NDCR)', category: 'Solar Panel', solarCapacityKw: 3, panelCapacityWp: 640, panelClassification: 'NDCR', brand: 'EVVO', unit: 'piece', quantityPerSystem: 1, unitRate: 16950, priceSlabs: demoInventoryPriceSlabs([27800, 26600, 25400]) },
+    { id: 'SKU-3KW-DCR-PANEL', materialId: 'DEMO-MAT-PV-600', name: '600 Wp Solar Panel (DCR)', category: 'Solar Panel', solarCapacityKw: 3, panelCapacityWp: 600, panelClassification: 'DCR', brand: 'EVVO', unit: 'piece', quantityPerSystem: 1, unitRate: 15850, priceSlabs: demoInventoryPriceSlabs([26300, 25100, 23900]) },
+    { id: 'SKU-3KW-INV-ONGRID-SP', materialId: 'DEMO-MAT-INV-ONGRID-3-1PH', name: 'Single-Phase On-Grid Inverter', category: 'Inverter', solarCapacityKw: 3, brand: 'EVVO MAX', unit: 'piece', quantityPerSystem: 1, unitRate: 28400 },
+    { id: 'SKU-5KW-INV-ONGRID-SP', materialId: 'DEMO-MAT-INV-ONGRID-5-1PH', name: '5 kW Single-Phase On-Grid Inverter', category: 'Inverter', solarCapacityKw: 5, brand: 'EVVO MAX', unit: 'piece', quantityPerSystem: 1, unitRate: 39750 },
+    { id: 'SKU-5KW-INV-ONGRID-3PH', materialId: 'DEMO-MAT-INV-ONGRID-5-3PH', name: '5 kW Three-Phase On-Grid Inverter', category: 'Inverter', solarCapacityKw: 5, brand: 'EVVO MAX', unit: 'piece', quantityPerSystem: 1, unitRate: 43850 },
+    { id: 'SKU-3KW-MONITORING', materialId: 'DEMO-MAT-MONITORING', name: 'Monitoring Device', category: 'Balance of System', solarCapacityKw: 3, brand: 'EVVO', unit: 'piece', quantityPerSystem: 1, unitRate: 7350 },
+    { id: 'SKU-3KW-ACDB', materialId: 'DEMO-MAT-ACDB', name: 'AC Distribution Box', category: 'Balance of System', solarCapacityKw: 3, brand: 'SWIFT Europa', unit: 'piece', quantityPerSystem: 1, unitRate: 8150 },
+    { id: 'SKU-3KW-DCDB', materialId: 'DEMO-MAT-DCDB', name: 'DC Combiner Box', category: 'Balance of System', solarCapacityKw: 3, brand: 'SWIFT Europa', unit: 'piece', quantityPerSystem: 1, unitRate: 9250 },
+    { id: 'SKU-3KW-DC-CABLE', materialId: 'DEMO-MAT-DC-CABLE', name: 'DC Cable (25+25 m)', category: 'Balance of System', solarCapacityKw: 3, brand: 'Polycab/Siechem', unit: 'meter', quantityPerSystem: 50, unitRate: 125 },
+    { id: 'SKU-3KW-AC-CABLE', materialId: 'DEMO-MAT-AC-CABLE', name: 'AC Cable · Single phase (35+35 m)', category: 'Balance of System', solarCapacityKw: 3, phase: 'Single Phase', brand: 'Polycab/Siechem', unit: 'meter', quantityPerSystem: 70, unitRate: 165 },
+    { id: 'SKU-3KW-EARTH-CABLE', materialId: 'DEMO-MAT-EARTH-CABLE', name: 'Earth Cable', category: 'Balance of System', solarCapacityKw: 3, brand: 'Polycab', unit: 'meter', quantityPerSystem: 80, unitRate: 92 },
+    { id: 'SKU-3KW-EARTHING-KIT', materialId: 'DEMO-MAT-EARTHING-KIT', name: 'Earth bit (3 Nos.)', category: 'Balance of System', solarCapacityKw: 3, brand: 'Gravin', unit: 'Nos.', quantityPerSystem: 3, unitRate: 5150 },
+    { id: 'SKU-3KW-LIGHTNING-ARRESTER', materialId: 'DEMO-MAT-LIGHTNING-ARRESTER', name: 'Lightning arrester (1 m without mast)', category: 'Balance of System', solarCapacityKw: 3, brand: 'EXCEL', unit: 'Nos.', quantityPerSystem: 1, unitRate: 7250 },
+    { id: 'SKU-3KW-ACCESSORIES', materialId: 'DEMO-MAT-ACCESSORIES', name: 'Other accessories (bolt, nut, connectors, etc.)', category: 'Balance of System', solarCapacityKw: 3, brand: '', unit: 'lot', quantityPerSystem: 1, unitRate: 6350 },
+    { id: 'SKU-3KW-AC-CABLE-3PH', materialId: 'DEMO-MAT-AC-CABLE', name: 'AC Cable · Three phase (40 m)', category: 'Balance of System', solarCapacityKw: 3, phase: 'Three Phase', brand: 'Polycab/Siechem', unit: 'meter', quantityPerSystem: 40, unitRate: 172 },
+    { id: 'SKU-3KW-STRUCTURE-STANDARD', name: 'Standard Mounting Structure (North 4 ft / South 2.5 ft)', category: 'Structure', brand: 'GI', unit: 'set', quantityPerSystem: 1, unitRate: 25800, priceSlabs: demoInventoryPriceSlabs([7950, 7650, 7350]) },
+    { id: 'SKU-3KW-STRUCTURE-HIGH-RAISED', name: 'High Raised Mounting Structure (North 8.5 ft / South 7 ft)', category: 'Structure', brand: 'GI', unit: 'set', quantityPerSystem: 1, unitRate: 34600, priceSlabs: demoInventoryPriceSlabs([10600, 10200, 9800]) },
+    { id: 'SKU-3KW-STRUCTURE-MINI-RAIL', name: 'Mini Rail Structure', category: 'Structure', brand: 'GI', unit: 'set', quantityPerSystem: 1, unitRate: 19450, priceSlabs: demoInventoryPriceSlabs([5980, 5740, 5510]) }
+  ];
+
+  return products.map(product => {
+    const material = demoSolarData.configurations.materialMaster.find(item => item.id === product.materialId);
+    const { materialId, ...inventoryProduct } = product;
+    return {
+      ...inventoryProduct,
+      brand: inventoryProduct.brand ?? material?.make ?? '',
+      quantity: inventoryProduct.quantity ?? 10,
+      lowStockAt: 0,
+      gstRate: DEMO_GST_RATE,
+      priceSlabs: inventoryProduct.priceSlabs || [],
+      shared: true,
+      assignedTo: 'demo-admin',
+      createdBy: 'demo-admin'
+    };
+  });
 }
 
 export function createDemoSolarData(createdAt = new Date().toISOString()) {

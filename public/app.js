@@ -24,12 +24,13 @@ import {
 import {
   QUOTATION_STATUSES,
   bookingAdvanceVerified,
+  canCollectProjectPayment,
   canTransitionQuotation,
   normalizeQuotationStatus,
   quotationTransitions,
   requiredBookingAdvance
 } from './quotation-workflow.js';
-import { createDemoSolarData } from './demo-solar-data.js';
+import { createDemoInventoryProducts, createDemoSolarData } from './demo-solar-data.js';
 
 /* SolarDesk CRM — functional browser demo and Firebase-powered multi-user portal. */
 (()=>{
@@ -49,7 +50,7 @@ const DEFAULT_QUOTATION_TERMS=Object.freeze({
  exclusions:'Major roof reinforcement or waterproofing, HT transformer/VCB, sanctioned-load upgrades, unusual cable distances, special lifting, additional civil works, batteries and recurring O&M.',
  warranty:'12-month installation workmanship warranty proposed.'
 });
-const INSTALLSTATUS=['Material Procurement','Structure Installation','Module Installation','Inverter & Wiring','Testing & Commissioning','DISCOM Inspection','Net Meter Installation','Commissioning','Subsidy Disbursement','Handover'];
+const INSTALLSTATUS=['Material Procurement','Material Dispatch','Structure Installation','Module Installation','Inverter & Wiring','Testing & Commissioning','DISCOM Inspection','Net Meter Installation','Commissioning','Subsidy Disbursement','Handover'];
 const FOLLOWUP_STAGES=['Scheduled','InProgress','Completed'];
 const SURVEY_STAGES=['Scheduled','InProgress','Completed'];
 const SUBSIDY_STAGES=['Registration','Documents Submitted','Under Review','Approved','Disbursed','On Hold','Rejected'];
@@ -220,37 +221,8 @@ function seed(){
  const followups=leads.slice(0,15).map((l,i)=>({id:'F-'+i,leadId:l.id,assignedTo:l.assignedTo,type:['Phone Call','WhatsApp','Site Visit','Customer Meeting'][i%4],dueDate:isoOffset((i%9)-4),status:i%5===0?'Completed':'Scheduled',notes:i%2?'Discuss pricing and timelines.':'Collect EB bill and arrange technical visit.',createdBy:l.assignedTo,createdAt:stamp()}));
  const installations=leads.filter(l=>l.stage==='Won').map((l,i)=>({id:'I-'+i,leadId:l.id,assignedTo:users[10+(i%5)].id,capacityKw:l.capacityKw,status:INSTALLSTATUS[(i*2+1)%INSTALLSTATUS.length],targetDate:isoOffset(14+i*7),installer:'Partner EPC '+(i+1),notes:'Material order and site coordination in progress.',createdAt:stamp(),createdBy:l.assignedTo}));
  const payments=installations.map((p,i)=>({id:'P-'+i,leadId:p.leadId,assignedTo:p.assignedTo,kind:'Advance',amount:Math.round(p.capacityKw*43000*.2),status:i%3===0?'Pending':'Received',dueDate:isoOffset(i-3),createdAt:stamp(),createdBy:p.assignedTo}));
- const inventory=[
-  {id:'SKU-PANEL-550',name:'550W Mono PERC Solar Panel',category:'Solar Panel',brand:'EVVO',panelCapacityWp:550,panelClassification:'',unit:'piece',quantityPerSystem:1,priceSlabs:[],quantity:96,lowStockAt:0,unitRate:11500,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}
- ];
  const demoSolarData=createDemoSolarData(stamp());
- const demo3kwProducts=[
-  {id:'SKU-3KW-NDCR-PANEL',materialId:'DEMO-MAT-PV-640',name:'640 Wp Solar Panel (NDCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:640,panelClassification:'NDCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
-  {id:'SKU-3KW-DCR-PANEL',materialId:'DEMO-MAT-PV-600',name:'600 Wp Solar Panel (DCR)',category:'Solar Panel',solarCapacityKw:3,panelCapacityWp:600,panelClassification:'DCR',brand:'EVVO',unit:'piece',quantityPerSystem:1,priceSlabs:[]},
-  {id:'SKU-3KW-INV-ONGRID-SP',materialId:'DEMO-MAT-INV-ONGRID-3-1PH',name:'Single-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:3,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-5KW-INV-ONGRID-SP',materialId:'DEMO-MAT-INV-ONGRID-5-1PH',name:'5 kW Single-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:5,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-5KW-INV-ONGRID-3PH',materialId:'DEMO-MAT-INV-ONGRID-5-3PH',name:'5 kW Three-Phase On-Grid Inverter',category:'Inverter',solarCapacityKw:5,brand:'EVVO MAX',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-3KW-MONITORING',materialId:'DEMO-MAT-MONITORING',name:'Monitoring Device',category:'Balance of System',solarCapacityKw:3,brand:'EVVO',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-3KW-ACDB',materialId:'DEMO-MAT-ACDB',name:'AC Distribution Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-3KW-DCDB',materialId:'DEMO-MAT-DCDB',name:'DC Combiner Box',category:'Balance of System',solarCapacityKw:3,brand:'SWIFT Europa',unit:'piece',quantityPerSystem:1},
-  {id:'SKU-3KW-DC-CABLE',materialId:'DEMO-MAT-DC-CABLE',name:'DC Cable (25+25 m)',category:'Balance of System',solarCapacityKw:3,brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:50},
-  {id:'SKU-3KW-AC-CABLE',materialId:'DEMO-MAT-AC-CABLE',name:'AC Cable · Single phase (35+35 m)',category:'Balance of System',solarCapacityKw:3,phase:'Single Phase',brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:70},
-  {id:'SKU-3KW-EARTH-CABLE',materialId:'DEMO-MAT-EARTH-CABLE',name:'Earth Cable',category:'Balance of System',solarCapacityKw:3,brand:'Polycab',unit:'meter',quantityPerSystem:80},
-  {id:'SKU-3KW-EARTHING-KIT',materialId:'DEMO-MAT-EARTHING-KIT',name:'Earth bit (3 Nos.)',category:'Balance of System',solarCapacityKw:3,brand:'Gravin',unit:'Nos.',quantityPerSystem:3},
-  {id:'SKU-3KW-LIGHTNING-ARRESTER',materialId:'DEMO-MAT-LIGHTNING-ARRESTER',name:'Lightning arrester (1 m without mast)',category:'Balance of System',solarCapacityKw:3,brand:'EXCEL',unit:'Nos.',quantityPerSystem:1},
-  {id:'SKU-3KW-ACCESSORIES',materialId:'DEMO-MAT-ACCESSORIES',name:'Other accessories (bolt, nut, connectors, etc.)',category:'Balance of System',solarCapacityKw:3,brand:'',unit:'lot',quantityPerSystem:1},
-  {id:'SKU-3KW-AC-CABLE-3PH',materialId:'DEMO-MAT-AC-CABLE',name:'AC Cable · Three phase (40 m)',category:'Balance of System',solarCapacityKw:3,phase:'Three Phase',brand:'Polycab/Siechem',unit:'meter',quantityPerSystem:40}
- ].map(product=>{
-  const material=demoSolarData.configurations.materialMaster.find(item=>item.id===product.materialId);
-  return {...product,brand:product.brand??material?.make??'',quantity:10,lowStockAt:0,unitRate:num(material?.customerUnitPrice),gstRate:DEFAULT_GST_RATE,priceSlabs:product.priceSlabs||[],shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}
- });
- inventory.push(...demo3kwProducts);
- const demoStructureProducts=[
-  {id:'SKU-3KW-STRUCTURE-STANDARD',name:'Standard Mounting Structure (North 4 ft / South 2.5 ft)',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]},
-  {id:'SKU-3KW-STRUCTURE-HIGH-RAISED',name:'High Raised Mounting Structure (North 8.5 ft / South 7 ft)',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]},
-  {id:'SKU-3KW-STRUCTURE-MINI-RAIL',name:'Mini Rail Structure',category:'Structure',brand:'GI',unit:'set',quantityPerSystem:1,priceSlabs:[]}
- ].map(product=>({...product,quantity:10,lowStockAt:0,unitRate:0,gstRate:DEFAULT_GST_RATE,shared:true,assignedTo:'demo-admin',createdBy:'demo-admin'}));
- inventory.push(...demoStructureProducts);
+ const inventory=createDemoInventoryProducts(demoSolarData);
  const solarKits=demoSolarData.solarKits.map(kit=>({...kit,createdBy:'demo-admin'}));
  const surveys=[
   {id:'SUR-001',leadId:'L-002',assignedTo:'demo-project-1',surveyDate:isoOffset(-4),status:'Completed',roofArea:920,shading:'Light',discom:'TANGEDCO',connectionPhase:'Single phase',photoLinks:[],notes:'South-facing terrace; clear access and good panel layout.',createdAt:stamp(),createdBy:'demo-project-1'},
@@ -388,7 +360,7 @@ function mergeDemoQuotationConfigurations(configurations,defaults){
  return configurations
 }
 function mergeDemoCatalogProducts(configurations,defaults){
- const refreshSeedProducts=Number(configurations.demoInventoryProductVersion||0)<1;
+ const refreshSeedProducts=Number(configurations.demoInventoryProductVersion||0)<2;
  configurations.inventory=(configurations.inventory||[]).filter(item=>!['SKU-INV-5KW','SKU-CABLE-1M'].includes(item.id));
  configurations.catalog=(configurations.catalog||[]).filter(item=>!['SKU-INV-5KW','SKU-CABLE-1M'].includes(item.id));
  const legacyNames={
@@ -436,7 +408,7 @@ function mergeDemoCatalogProducts(configurations,defaults){
    if(catalogProduct&&(legacyNames[existing.id]||[]).includes(catalogProduct.name))catalogProduct.name=existing.name
   }
  }
- configurations.demoInventoryProductVersion=1;
+ configurations.demoInventoryProductVersion=2;
 }
 function mergeDemoSolarKits(kits,defaults,refreshDemoSource=false){
  const emptyDefaultTemplates=new Set(['solar-kit-budgetary','solar-kit-standard','solar-kit-premium']);
@@ -1411,8 +1383,8 @@ function renderQuotes(){
  if(isDemo&&(db.quotations||[]).some(quote=>['Approved','Sent','Under Negotiation'].includes(normalizeQuotationStatus(quote.status))&&quote.validUntil&&quote.validUntil<today()))setTimeout(()=>expireOpenQuotations().then(render).catch(error=>toast(error.message||'Unable to expire quotations.',true)),0);
  const rows=matching(visible(db.quotations),q=>[leadOf(q.leadId)?.customerName,q.systemType,normalizeQuotationStatus(q.status),q.productName,personOf(q.assignedTo),quotationReference(q)].join(' ')),total=rows.reduce((sum,quote)=>sum+num(quote.price),0);
  const quotationRows=rows.map(quote=>{
-  const reference=quotationReference(quote),status=normalizeQuotationStatus(quote.status),order=(db.salesOrders||[]).find(item=>item.quotationId===quote.id),advancePending=status==='Accepted'&&order?.status==='Advance Pending',next=quotationTransitions(status).filter(nextStatus=>nextStatus!=='Revised'&&nextStatus!=='Converted to Project'&&(!['Approved','Draft'].includes(nextStatus)||elevated())&&(status!=='Pending Approval'||elevated()));
-  return `<tr><td><strong>${esc(reference)}</strong><small>Valid until ${dateLabel(quote.validUntil)}</small>${quote.revisionOf?`<small>Version ${num(quote.version)||1} · revises ${esc(quote.revisionOf)}</small>`:''}</td><td><strong>${esc(leadOf(quote.leadId)?.customerName||'—')}</strong></td><td>${esc(quote.systemType)}<small>${esc(quote.productName||'Manual pricing')}</small></td><td>${fmtKw(quote.capacityKw)}</td><td><strong>${money(quote.price)}</strong><small>GST ${num(quote.gstRate)}% · ${money(quote.gstAmount)}</small></td><td><strong>${money(quote.customerPayable??quote.price)}</strong><small>${advancePending?'Payment: Advance Pending':`Subsidy estimate ${money(num(quote.centralSubsidy)+num(quote.stateSubsidy))}`}</small></td><td>${tag(status)}</td><td>${status!=='Pending Approval'?`<button class="cell-action" data-print-quote="${esc(quote.id)}">View / Print</button>`:''}${status==='Draft'?`<button class="cell-action" data-act="edit-quotation" data-id="${esc(quote.id)}">Edit</button>`:''}${next.length?`<button class="cell-action" data-quotation-status="${esc(quote.id)}">Update status</button>`:''}${status==='Revision Requested'?`<button class="cell-action" data-quotation-revision="${esc(quote.id)}">Create revision</button>`:''}</td></tr>`
+  const reference=quotationReference(quote),status=normalizeQuotationStatus(quote.status),next=quotationTransitions(status).filter(nextStatus=>nextStatus!=='Revised'&&nextStatus!=='Converted to Project'&&(!['Approved','Draft'].includes(nextStatus)||elevated())&&(status!=='Pending Approval'||elevated()));
+  return `<tr><td><strong>${esc(reference)}</strong><small>Valid until ${dateLabel(quote.validUntil)}</small>${quote.revisionOf?`<small>Version ${num(quote.version)||1} · revises ${esc(quote.revisionOf)}</small>`:''}</td><td><strong>${esc(leadOf(quote.leadId)?.customerName||'—')}</strong></td><td>${esc(quote.systemType)}<small>${esc(quote.productName||'Manual pricing')}</small></td><td>${fmtKw(quote.capacityKw)}</td><td><strong>${money(quote.price)}</strong><small>GST ${num(quote.gstRate)}% · ${money(quote.gstAmount)}</small></td><td><strong>${money(quote.customerPayable??quote.price)}</strong><small>Subsidy estimate ${money(num(quote.centralSubsidy)+num(quote.stateSubsidy))}</small></td><td>${tag(status)}</td><td>${status!=='Pending Approval'?`<button class="cell-action" data-print-quote="${esc(quote.id)}">View / Print</button>`:''}${status==='Draft'?`<button class="cell-action" data-act="edit-quotation" data-id="${esc(quote.id)}">Edit</button>`:''}${next.length?`<button class="cell-action" data-quotation-status="${esc(quote.id)}">Update status</button>`:''}${status==='Revision Requested'?`<button class="cell-action" data-quotation-revision="${esc(quote.id)}">Create revision</button>`:''}</td></tr>`
  }).join('');
  return `${renderQuotationBranding()}<div class="stat-grid">${displayCard('Quotes created',String(rows.length),'All proposals','▤','blue')}${displayCard('Total quoted',money(total),'GST included where configured','₹','green')}${displayCard('Accepted',String(rows.filter(quote=>['Accepted','Converted to Project'].includes(normalizeQuotationStatus(quote.status))).length),'Customer-approved proposals','✓','violet')}${displayCard('Awaiting reply',String(rows.filter(quote=>['Sent','Under Negotiation','Revision Requested'].includes(normalizeQuotationStatus(quote.status))).length),'Sent or awaiting customer response','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Quotation register</div><div class="panel-subtitle">Move quotations through approved lifecycle steps. Acceptance records the lead win and booking advance separately.</div></div>${filterBar('Search customer, quotation ID or system...',QUOTESTATUS)}</div>${table(['Quotation ID','Customer','System','Capacity','Gross incl. GST','Customer after subsidy / payment','Status','Action'],quotationRows)}<p class="privacy">Subsidy is an estimate only. Confirm current central/state eligibility and tax treatment before issuing a customer offer.</p></div>`
 }
@@ -2536,7 +2508,7 @@ function openInstallation(existing){
  const legacyStage={'Planning':0,'Material Ordered':0,'Structure':1,'Panels':2,'Wiring':3,'Testing':4,'Commissioned':8,'Handover':10},legacyIndex=legacyStage[p.status]??INSTALLSTATUS.indexOf(p.status);
  const milestones=INSTALLSTATUS.map((name,index)=>p.milestones?.find(item=>item.name===name)||{name,status:index<legacyIndex?'Completed':index===legacyIndex?'In Progress':'Pending'});
  const checklist=milestones.map((item,index)=>select(`milestone_${index}`,item.name,['Pending','In Progress','Completed'],item.status)).join('');
- openModal(existing?'Update project':'Start installation','Ten-step execution checklist from procurement to handover',`${existing?`<div class="full"><strong>${esc(leadOf(p.leadId)?.customerName||'')}</strong></div>`:formLead('',true)}${input('capacityKw','Capacity (kWp)',p.capacityKw||'','number',true,'min="0.1" step="0.1"')}${input('installer','EPC contractor / installer',p.installer||'')}${input('targetDate','Planned completion',p.targetDate||isoOffset(21),'date')}${checklist}${select('technicalApproved','Technical sign-off',['No','Yes'],p.technicalSignoff?.approved?'Yes':'No')}${input('technicalEvidence','Technical acceptance evidence (URL or document reference)',p.technicalSignoff?.evidence||'')}${textarea('notes','Site / execution notes',p.notes||'')}`,async x=>{
+ openModal(existing?'Update project':'Start installation','Eleven-step execution checklist from procurement through handover',`${existing?`<div class="full"><strong>${esc(leadOf(p.leadId)?.customerName||'')}</strong></div>`:formLead('',true)}${input('capacityKw','Capacity (kWp)',p.capacityKw||'','number',true,'min="0.1" step="0.1"')}${input('installer','EPC contractor / installer',p.installer||'')}${input('targetDate','Planned completion',p.targetDate||isoOffset(21),'date')}${checklist}${select('technicalApproved','Technical sign-off',['No','Yes'],p.technicalSignoff?.approved?'Yes':'No')}${input('technicalEvidence','Technical acceptance evidence (URL or document reference)',p.technicalSignoff?.evidence||'')}${textarea('notes','Site / execution notes',p.notes||'')}`,async x=>{
   const leadId=existing?.leadId||x.leadId,lead=leadOf(leadId),steps=INSTALLSTATUS.map((name,index)=>({name,status:x[`milestone_${index}`]})),next=steps.find(item=>item.status!=='Completed');
   const nextIndex=steps.findIndex(item=>item.status!=='Completed');
   const previousIndex=existing?.milestones?.length?existing.milestones.findIndex(item=>item.status!=='Completed'):legacyIndex;
@@ -2673,7 +2645,7 @@ function printPaymentReceipt(id){
 function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads).length){toast('Create a lead first.',true);return}if(existing?.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(existing.status))){toast('Confirmed payments are immutable. Use a credit note to adjust a related invoice.',true);return}const invoiceOptions=[{id:'',name:'No linked invoice'},...visible(db.invoices).filter(item=>['Issued','Partially Paid','Overdue'].includes(invoiceStatus(item))).map(item=>({id:item.id,name:`${item.invoiceNo} · ${leadOf(item.leadId)?.customerName||'Customer'} · ${money(invoiceOutstanding(item))} due`}))],milestoneOptions=[{id:'',name:'No linked milestone'},...visible(db.paymentMilestones).map(item=>({id:item.id,name:`${leadOf(item.leadId)?.customerName||'Customer'} · ${item.name} · ${money(item.amount)}`}))],loanOptions=[{id:'',name:'No lender link'},...visible(db.loans).map(item=>({id:item.id,name:`${leadOf(item.leadId)?.customerName||'Customer'} · ${item.bank} · ${item.applicationNo||item.status}`}))],paymentStatuses=canManageFinance()?['Promised','Verified','Cancelled']:['Promised'];openModal(existing?.id?'Edit payment':'Record payment','Partial and full payments are supported. A receipt is generated when a manager confirms a payment.',`${existing?`<div class="full">${esc(leadOf(p.leadId)?.customerName||'')}</div>`:formLead()}${select('invoiceId','Invoice (optional)',invoiceOptions,p.invoiceId||'',false)}${select('milestoneId','Payment milestone (optional)',milestoneOptions,p.milestoneId||milestone?.id||'',false)}${select('loanId','Lender disbursement (optional)',loanOptions,p.loanId||'',false)}${select('kind','Payment milestone',['Advance','Before execution','After installation','Booking Advance','Material Dispatch','Commissioning','Final Payment','Other'],p.kind||milestone?.name||'Advance')}${input('amount','Amount received (₹)',p.totalAmount??p.amount??milestone?.amount??'','number',true,'min="0.01" step="0.01"')}${select('paymentMode','Payment mode',PAYMENT_MODES,p.paymentMode||'Bank transfer')}${input('paymentDate','Payment date',p.paymentDate||today(),'date',true)}${input('referenceNo','Transaction / UTR / cheque reference',p.referenceNo||'')}${input('supportingDocument','Supporting document URL / reference',p.supportingDocument||'')}${input('idempotencyKey','Transaction idempotency key',p.idempotencyKey||'','text',false,'autocomplete="off"')}${select('status','Payment status',paymentStatuses,normalizePaymentStatus(p.status||'Promised'))}`,async x=>{
  const invoice=x.invoiceId?db.invoices.find(item=>item.id===x.invoiceId):null,paymentMilestone=x.milestoneId?db.paymentMilestones.find(item=>item.id===x.milestoneId):null,loan=x.loanId?db.loans.find(item=>item.id===x.loanId):null,linkedLeadIds=[...new Set([invoice?.leadId,paymentMilestone?.leadId,loan?.leadId].filter(Boolean))];
  if(linkedLeadIds.length>1||existing?.leadId&&linkedLeadIds.some(id=>id!==existing.leadId)||!existing?.leadId&&x.leadId&&linkedLeadIds.length&&linkedLeadIds[0]!==x.leadId)throw Error('Choose a customer and linked invoice, milestone and lender from the same project.');
- const leadId=existing?.leadId||linkedLeadIds[0]||x.leadId,lead=leadOf(leadId),amount=num(x.amount);
+ const leadId=existing?.leadId||linkedLeadIds[0]||x.leadId,lead=leadOf(leadId),amount=num(x.amount),project=(db.installations||[]).find(item=>item.id===(invoice?.projectId||paymentMilestone?.projectId||existing?.projectId))||(db.installations||[]).find(item=>item.leadId===leadId);
  if(!lead)throw Error('Select a valid customer lead.');
  if(x.loanId&&!loan)throw Error('The selected lender record was not found.');
  if(amount<=0)throw Error('Payment amount must be greater than zero.');
@@ -2682,6 +2654,11 @@ function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads
  if(invoice&&invoice.leadId!==leadId)throw Error('The selected invoice belongs to a different customer.');
  if(invoice&&x.status==='Verified'&&amount>invoiceOutstanding(invoice)+num(existing?.totalAmount))throw Error('Payment exceeds the invoice outstanding balance.');
  if(x.milestoneId&&(!paymentMilestone||paymentMilestone.leadId!==leadId))throw Error('The selected milestone belongs to a different customer.');
+ const projectPaymentKind=paymentMilestone?.name||x.kind;
+ if(x.status==='Verified'&&!canCollectProjectPayment(projectPaymentKind,project)){
+  const requiredStage=projectPaymentKind.toLowerCase().includes('material dispatch')?'Material Dispatch':'Commissioning';
+  throw Error(`Confirm this payment only after the project has completed ${requiredStage}.`)
+ }
  const milestonePaid=paymentMilestone?db.payments.filter(payment=>payment.milestoneId===paymentMilestone.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??payment.amount),0):0;
  if(paymentMilestone&&x.status==='Verified'&&amount>Math.max(0,num(paymentMilestone.amount)-milestonePaid+num(existing?.totalAmount)))throw Error('Payment exceeds the milestone outstanding balance.');
  const key=(x.idempotencyKey||existing?.idempotencyKey||(x.status==='Verified'?`PAY-${leadId}-${x.paymentMode}-${x.referenceNo||stamp()}-${Math.round(amount*100)}`:'')).trim();
@@ -2689,7 +2666,7 @@ function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads
  if(x.loanId&&loan.leadId!==leadId)throw Error('The selected lender belongs to a different customer.');
  const bookingAdvance=['advance','booking advance'].includes(String(x.kind||'').trim().toLowerCase()),advanceOrder=bookingAdvance?(db.salesOrders||[]).find(order=>order.id===(x.salesOrderId||existing?.salesOrderId)&&order.leadId===leadId&&order.status==='Advance Pending'):null,advanceQuote=advanceOrder?db.quotations.find(quote=>quote.id===advanceOrder.quotationId&&normalizeQuotationStatus(quote.status)==='Accepted'):null;
  if(bookingAdvance&&!advanceOrder)throw Error('Select the accepted quotation whose booking advance is being recorded.');
- const receivedTotal=amount,record={leadId,assignedTo:lead.assignedTo,kind:x.kind,invoiceId:invoice?.id||'',invoiceNo:invoice?.invoiceNo||'',milestoneId:paymentMilestone?.id||'',loanId:loan?.id||'',lender:loan?.bank||'',salesOrderId:advanceOrder?.id||existing?.salesOrderId||'',quotationId:advanceQuote?.id||existing?.quotationId||'',amount:receivedTotal,gstRate:0,gstAmount:0,totalAmount:receivedTotal,paymentMode:x.paymentMode,paymentDate:x.paymentDate,referenceNo:x.referenceNo.trim(),supportingDocument:x.supportingDocument.trim(),idempotencyKey:key,status:x.status,updatedAt:stamp()};
+ const receivedTotal=amount,record={leadId,assignedTo:lead.assignedTo,kind:x.kind,invoiceId:invoice?.id||'',invoiceNo:invoice?.invoiceNo||'',projectId:project?.id||'',milestoneId:paymentMilestone?.id||'',loanId:loan?.id||'',lender:loan?.bank||'',salesOrderId:advanceOrder?.id||existing?.salesOrderId||'',quotationId:advanceQuote?.id||existing?.quotationId||'',amount:receivedTotal,gstRate:0,gstAmount:0,totalAmount:receivedTotal,paymentMode:x.paymentMode,paymentDate:x.paymentDate,referenceNo:x.referenceNo.trim(),supportingDocument:x.supportingDocument.trim(),idempotencyKey:key,status:x.status,updatedAt:stamp()};
  if(x.status==='Verified'){record.verifiedAt=existing?.verifiedAt||stamp();record.verifiedBy=existing?.verifiedBy||uid()}
  if(!existing?.id){record.createdAt=stamp();record.createdBy=uid()}
  const paymentId=await writeRecord('payments',record,existing?.id);

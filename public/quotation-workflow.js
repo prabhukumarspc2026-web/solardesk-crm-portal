@@ -32,6 +32,20 @@ const TRANSITIONS = Object.freeze({
   Viewed: ['Under Negotiation', 'Revision Requested', 'Accepted', 'Rejected', 'Expired', 'Cancelled']
 });
 
+const PROJECT_STAGES = Object.freeze([
+  'Material Procurement',
+  'Material Dispatch',
+  'Structure Installation',
+  'Module Installation',
+  'Inverter & Wiring',
+  'Testing & Commissioning',
+  'DISCOM Inspection',
+  'Net Meter Installation',
+  'Commissioning',
+  'Subsidy Disbursement',
+  'Handover'
+]);
+
 export function normalizeQuotationStatus(status) {
   return ({
     Viewed: 'Sent',
@@ -79,4 +93,24 @@ export function bookingAdvanceVerified(payments, leadId, salesOrder, quotation) 
     quotation.initialDepositPercent ?? salesOrder.initialDepositPercent
   );
   return verifiedBookingAdvance(payments, leadId, salesOrder.id, quotation.id) + 0.005 >= required;
+}
+
+export function requiredPaymentProjectStage(kind) {
+  const paymentKind = String(kind || '').trim().toLowerCase();
+  if (paymentKind.includes('material dispatch')) return 'Material Dispatch';
+  if (paymentKind.includes('final payment') || paymentKind.includes('commissioning')) return 'Commissioning';
+  return '';
+}
+
+export function canCollectProjectPayment(kind, project) {
+  const requiredStage = requiredPaymentProjectStage(kind);
+  if (!requiredStage) return true;
+  if (!project) return false;
+
+  const requiredMilestone = project.milestones?.find(item => item.name === requiredStage);
+  if (requiredMilestone?.status === 'Completed') return true;
+
+  const currentStageIndex = PROJECT_STAGES.indexOf(project.status);
+  const requiredStageIndex = PROJECT_STAGES.indexOf(requiredStage);
+  return currentStageIndex > requiredStageIndex;
 }
