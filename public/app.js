@@ -2497,11 +2497,11 @@ function openQuote(existing,revision=false,initialValues=null){
 }
 function openInstallation(existing){
  if(!existing){
-  const project=visible(db.installations).find(item=>item.leadId&&leadOf(item.leadId)?.stage==='Won');
-  if(project){openInstallation(project);return}
   const eligible=(db.quotations||[]).filter(quote=>normalizeQuotationStatus(quote.status)==='Accepted').map(quote=>({quote,order:(db.salesOrders||[]).find(item=>item.quotationId===quote.id)})).find(({quote,order})=>order&&bookingAdvanceVerified((db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)})),quote.leadId,order,quote));
-  if(!eligible){toast('A project is created only after an accepted quotation’s required booking advance is verified.',true);goPage('payments');return}
-  ensureProjectForAcceptedQuotation(eligible.quote,eligible.order).then(projectId=>{const created=db.installations.find(item=>item.id===projectId);if(created)openInstallation(created)}).catch(error=>toast(error.message||'Unable to create the project.',true));
+  if(!eligible){if(visible(db.installations).length){toast('Projects already exist. Select a project from the tracker to update it.');return}toast('A project is created only after an accepted quotation’s required booking advance is verified.',true);goPage('payments');return}
+  const project=(db.installations||[]).find(item=>item.orderId===eligible.order.id||item.quotationId===eligible.quote.id);
+  if(project){toast('This quotation already has a project. Select it from the tracker to update it.');return}
+  ensureProjectForAcceptedQuotation(eligible.quote,eligible.order).then(projectId=>{if(projectId){goPage('installations');toast('Project created successfully.')}}).catch(error=>toast(error.message||'Unable to create the project.',true));
   return
  }
  const p=existing,choices=choiceLeads(true);
@@ -2677,8 +2677,10 @@ function openPayment(existing,milestone){let p=existing||{};if(!visible(db.leads
    const receiptId=await writeRecord('paymentReceipts',receiptData);receipt=db.paymentReceipts.find(item=>item.id===receiptId);await writeRecord('payments',{receiptId,updatedAt:stamp()},paymentId)
   }
   if(paymentMilestone){const paidAfter=milestonePaid+receivedTotal;await writeRecord('paymentMilestones',{status:paidAfter>=num(paymentMilestone.amount)?'Paid':'Partially Paid',paidAmount:paidAfter,updatedAt:stamp()},paymentMilestone.id)}
-  const order=advanceOrder||db.salesOrders.find(item=>item.leadId===leadId&&item.status==='Advance Pending'),quote=order&&db.quotations.find(item=>item.id===order.quotationId&&normalizeQuotationStatus(item.status)==='Accepted');
-  if(quote&&order)await ensureProjectForAcceptedQuotation(quote,order)
+  for(const quote of (db.quotations||[]).filter(item=>item.leadId===leadId&&normalizeQuotationStatus(item.status)==='Accepted')){
+   const order=(db.salesOrders||[]).find(item=>item.quotationId===quote.id);
+   if(order)await ensureProjectForAcceptedQuotation(quote,order)
+  }
  }
 },existing?.id?{recordType:'collection',recordId:existing.id}:null);
  const form=$('#modal-form'),leadControl=form?.elements.namedItem('leadId'),linkedRecords={invoiceId:db.invoices||[],milestoneId:db.paymentMilestones||[],loanId:db.loans||[]};
