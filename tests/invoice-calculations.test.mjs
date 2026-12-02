@@ -3,8 +3,28 @@ import { test } from 'node:test';
 import {
   calculateInvoiceTotals,
   formatInvoiceNumber,
-  getInvoiceStatus
+  getInvoiceStatus,
+  paymentMilestonesForInvoice
 } from '../public/finance.js';
+
+test('filters payment milestones to the selected invoice project and customer', () => {
+  const milestones = [
+    { id: 'matching', leadId: 'lead-1', projectId: 'project-1' },
+    { id: 'same-lead', leadId: 'lead-1', projectId: 'project-2' },
+    { id: 'legacy', leadId: 'lead-1' },
+    { id: 'other-customer', leadId: 'lead-2', projectId: 'project-1' }
+  ];
+
+  assert.deepEqual(
+    paymentMilestonesForInvoice(milestones, { leadId: 'lead-1', projectId: 'project-1' })
+      .map(milestone => milestone.id),
+    ['matching', 'legacy']
+  );
+  assert.deepEqual(
+    paymentMilestonesForInvoice(milestones, null, 'lead-1').map(milestone => milestone.id),
+    ['matching', 'same-lead', 'legacy']
+  );
+});
 
 test('calculates split and interstate GST after applying discount', () => {
   const split = calculateInvoiceTotals([

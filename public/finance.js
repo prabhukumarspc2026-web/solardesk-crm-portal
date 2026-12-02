@@ -1,5 +1,11 @@
 const roundMoney = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
+export function paymentMilestonesForInvoice(milestones, invoice, leadId = invoice?.leadId) {
+  if (!leadId) return [];
+  return (milestones || []).filter(milestone => milestone.leadId === leadId
+    && (!invoice?.projectId || !milestone.projectId || milestone.projectId === invoice.projectId));
+}
+
 export function calculateInvoiceTotals(items, discountAmount = 0, taxMode = 'split') {
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('Add at least one invoice item.');
