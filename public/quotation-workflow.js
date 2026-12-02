@@ -76,7 +76,7 @@ export function requiredBookingAdvance(contractValue, depositPercent) {
 
 export function verifiedBookingAdvance(payments, leadId, salesOrderId, quotationId) {
   return payments.reduce((total, payment) => {
-    if (payment.leadId !== leadId || !['Verified', 'Received', 'Disbursed'].includes(payment.status)) return total;
+    if (payment.leadId !== leadId || !['Advance', 'Verified', 'Received', 'Disbursed'].includes(payment.status)) return total;
     const linked = payment.salesOrderId || payment.quotationId;
     if (linked) {
       if (payment.salesOrderId && payment.salesOrderId !== salesOrderId) return total;

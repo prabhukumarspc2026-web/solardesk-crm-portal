@@ -42,6 +42,9 @@ test('requires a verified booking advance and ignores unrelated or mismatched pa
   assert.equal(bookingAdvanceVerified(payments, 'lead-1', order, quote), false);
   payments.push({ leadId: 'lead-1', status: 'Verified', kind: 'Advance', amount: 5000, salesOrderId: 'order-1', quotationId: 'quote-1' });
   assert.equal(bookingAdvanceVerified(payments, 'lead-1', order, quote), true);
+  assert.equal(bookingAdvanceVerified([
+    { leadId: 'lead-1', status: 'Advance', amount: 20000, salesOrderId: 'order-1', quotationId: 'quote-1' }
+  ], 'lead-1', order, quote), true);
 });
 
 test('gates dispatch and final payments on completed project stages', () => {
