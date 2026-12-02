@@ -220,6 +220,14 @@ function updateSalesLinks(){
 }
 function toast(msg,error=false){const div=document.createElement('div');div.className='toast'+(error?' error':'');div.textContent=msg;$('#toast-root').appendChild(div);setTimeout(()=>div.remove(),3400)}
 function isoOffset(days){let d=new Date();d.setDate(d.getDate()+days);return d.toLocaleDateString('en-CA')}
+function demoPaymentMilestones(quotations,salesOrders,installations,settings){
+ return salesOrders.flatMap(order=>{
+  const quote=quotations.find(item=>item.id===order.quotationId&&normalizeQuotationStatus(item.status)==='Accepted');
+  if(!quote)return[];
+  const project=installations.find(item=>item.orderId===order.id||item.quotationId===quote.id)||installations.find(item=>item.leadId===order.leadId),projectId=project?.id||order.projectId||`PROJECT-${order.id}`,plan=quote.paymentPlan?.length?quote.paymentPlan:settings.milestones||DEFAULT_PAYMENT_MILESTONES;
+  return plan.map((item,index)=>({id:`DEMO-PM-${order.id}-${index+1}`,projectId,leadId:order.leadId,assignedTo:order.assignedTo,name:item.name,trigger:item.trigger||item.name,percent:num(item.percent),amount:num(item.amount)||Math.round(num(order.contractValue)*num(item.percent))/100,status:'Pending',sequence:index+1,createdAt:order.createdAt||stamp(),createdBy:order.createdBy||'demo-admin'}))
+ })
+}
 function seed(){
  const names=['Priya Raman','Arun Kumar','Meena Raj','Karthik S','Deepa N','Suresh P','Vignesh R','Nisha Devi','Fathima S','Harish V','Gokul T','Lakshmi K'];
  const users=[{id:'demo-admin',name:'Business Owner',email:'owner@example.com',role:'business_owner',active:true},{id:'demo-sales-manager',name:'Sales Manager',email:'sales.manager@example.com',role:'sales_manager',active:true},{id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true},...names.slice(0,7).map((name,i)=>({id:'demo-sales-'+(i+1),name,email:'staff'+(i+1)+'@example.com',role:'sales_executive',active:true})),...names.slice(0,5).map((name,i)=>({id:'demo-project-'+(i+1),name:name+' (Project)',email:'project'+(i+1)+'@example.com',role:'project_executive',active:true}))];
@@ -266,7 +274,8 @@ function seed(){
   {id:'TKT-003',leadId:'L-013',assignedTo:'demo-project-3',ticketNo:'SRV-2026-006',ticketType:'Net meter',priority:'Normal',openedOn:isoOffset(-18),dueDate:isoOffset(-10),status:'Resolved',notes:'Net-meter reading mismatch corrected after DISCOM inspection.',createdAt:stamp(),createdBy:'demo-project-3'}
  ];
  const salesOrders=quotations.filter(q=>q.status==='Accepted').map((q,i)=>({id:'SO-'+String(i+1).padStart(3,'0'),leadId:q.leadId,quotationId:q.id,assignedTo:q.assignedTo,status:'Confirmed',contractBasis:'GST inclusive',initialDepositPercent:20,contractValue:q.customerPayable??q.price,createdAt:q.createdAt,createdBy:q.createdBy}));
- return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings:defaultInvoiceSettings(),workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys,subsidies,loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,stockMovements,amcs,serviceTickets,history:[]};
+ const invoiceSettings=defaultInvoiceSettings(),paymentMilestones=demoPaymentMilestones(quotations,salesOrders,installations,invoiceSettings);
+ return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings,workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones,paymentReceipts:[],paymentReminders:[],surveys,subsidies,loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,stockMovements,amcs,serviceTickets,history:[]};
 }
 function saveDemo(){if(isDemo)try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(e){console.warn('Demo browser storage unavailable',e)}}
 function mergeDemoQuotationConfigurations(configurations,defaults){
@@ -628,7 +637,14 @@ async function reconcileWorkspacePlan(workspaceId,planId){
  return {activatedCount,deactivatedCount}
 }
 async function refresh(){if(!isDemo){if(superAdmin())await fetchWorkspaces();await fetchRecords()}if(db.workspace)$('#workspace-plan-label').textContent=`${workspacePlan().name} · ${planSeatUsageLabel(num(db.workspace.activeUserCount))}`;render()}
+function backfillDemoPaymentMilestones(){
+ if(!isDemo)return;
+ db.paymentMilestones=db.paymentMilestones||[];
+ const existingIds=new Set(db.paymentMilestones.map(item=>item.id)),missing=demoPaymentMilestones(db.quotations||[],db.salesOrders||[],db.installations||[],db.invoiceSettings||defaultInvoiceSettings()).filter(item=>!existingIds.has(item.id));
+ if(missing.length){db.paymentMilestones.push(...missing);saveDemo()}
+}
 function showApp(){
+ backfillDemoPaymentMilestones();
  restoreCurrentPage();
  const name=currentUser?.name||'Team member',initials=name.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0].toUpperCase()).join('')||'U';
  $('#public-site').classList.add('hidden');$('#login').classList.add('hidden');$app.classList.remove('hidden');$('#company-name').textContent=companyName();$('#workspace-plan-label').textContent=db.workspace?`${workspacePlan().name} · ${planSeatUsageLabel(num(db.workspace.activeUserCount))}`:superAdmin()?`${db.workspaces.length} companies`:'Company workspace';const switcher=$('#super-admin-workspace');switcher.classList.toggle('hidden',!superAdmin()||!db.workspaces.length);switcher.innerHTML=db.workspaces.map(workspace=>`<option value="${esc(workspace.id)}" ${workspace.id===db.workspace?.id?'selected':''}>${esc(workspace.name||workspace.id)}${workspace.active?'':' (suspended)'}</option>`).join('');switcher.value=db.workspace?.id||'';$('#side-name').textContent=name;$('#side-role').textContent=roleLabel(currentUser.role);$('#side-avatar').textContent=initials[0];$('#top-avatar-initials').textContent=initials;$('#top-profile-name').textContent=name;$('#top-avatar').setAttribute('aria-label',`Open profile for ${name}`);$('#mode-indicator').textContent=isDemo?'Demo mode':'Live workspace';$('.live-pill').classList.toggle('hidden',isDemo);$('#footer-mode').textContent=isDemo?'Demo workspace':'Connected to Firebase';$('#demo-banner').classList.toggle('hidden',!isDemo);const planChooser=$('#demo-plan-chooser');planChooser.classList.toggle('hidden',!isDemo);planChooser.innerHTML=isDemo?renderDemoPlanChooser():'';render()
@@ -1437,6 +1453,8 @@ async function reconcileAcceptedQuotations(){
  for(const quote of db.quotations||[]){
   if(normalizeQuotationStatus(quote.status)!=='Accepted')continue;
   const order=await ensureSalesOrderForAcceptedQuotation(quote);
+  const projectId=(db.installations||[]).find(project=>project.orderId===order.id||project.quotationId===quote.id)?.id||`PROJECT-${order.id}`;
+  await ensureProjectPaymentMilestones(quote.leadId,projectId);
   await ensureBookingAdvancePayment(quote,order);
   await ensureProjectForAcceptedQuotation(quote,order)
  }
@@ -1460,6 +1478,7 @@ async function transitionQuotation(quote,target,reason=''){
  await writeRecord('quotations',data,quote.id);
  if(next==='Accepted'){
   const accepted=db.quotations.find(item=>item.id===quote.id),lead=leadOf(quote.leadId),order=await ensureSalesOrderForAcceptedQuotation(accepted);
+  await ensureProjectPaymentMilestones(accepted.leadId,`PROJECT-${order.id}`);
   await ensureBookingAdvancePayment(accepted,order);
   if(lead.stage!=='Won')await writeRecord('leads',{stage:'Won',orderId:order.id,updatedAt:stamp()},lead.id);
   else if(lead.orderId!==order.id)await writeRecord('leads',{orderId:order.id,updatedAt:stamp()},lead.id);
