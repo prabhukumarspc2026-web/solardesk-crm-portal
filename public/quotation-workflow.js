@@ -74,6 +74,26 @@ export function requiredBookingAdvance(contractValue, depositPercent) {
   return Math.round((Math.max(0, Number(contractValue) || 0) * Math.max(0, Number(depositPercent) || 0) / 100 + Number.EPSILON) * 100) / 100;
 }
 
+export function bookingAdvanceOrderForLead(orders, leadId, selectedOrderId = '') {
+  const eligible = orders.filter(order => order.leadId === leadId && order.status === 'Advance Pending');
+  if (selectedOrderId) return eligible.find(order => order.id === selectedOrderId) || null;
+  return eligible.length === 1 ? eligible[0] : null;
+}
+
+export function associateUnlinkedBookingAdvances(payments, orders, leadId, order) {
+  const pendingOrders = orders.filter(item => item.leadId === leadId && item.status === 'Advance Pending');
+  if (pendingOrders.length !== 1 || pendingOrders[0].id !== order.id) return payments;
+  return payments.map(payment => {
+    if (
+      payment.leadId !== leadId ||
+      payment.salesOrderId ||
+      payment.quotationId ||
+      !['advance', 'booking advance'].includes(String(payment.kind || '').trim().toLowerCase())
+    ) return payment;
+    return { ...payment, salesOrderId: order.id, quotationId: order.quotationId };
+  });
+}
+
 export function verifiedBookingAdvance(payments, leadId, salesOrderId, quotationId) {
   return payments.reduce((total, payment) => {
     if (payment.leadId !== leadId || !['Advance', 'Verified', 'Received', 'Disbursed'].includes(payment.status)) return total;
