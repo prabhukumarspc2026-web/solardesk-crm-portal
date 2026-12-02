@@ -4,6 +4,7 @@ import {
   calculateInvoiceTotals,
   formatInvoiceNumber,
   getInvoiceStatus,
+  paymentAmountReceived,
   paymentMilestonesForInvoice
 } from '../public/finance.js';
 
@@ -24,6 +25,21 @@ test('filters payment milestones to the selected invoice project and customer', 
     paymentMilestonesForInvoice(milestones, null, 'lead-1').map(milestone => milestone.id),
     ['matching', 'same-lead', 'legacy']
   );
+});
+
+test('does not count generated advance expectations as money received', () => {
+  assert.equal(paymentAmountReceived({
+    amount: 42727,
+    totalAmount: 42727,
+    expectedAmount: 42727,
+    amountReceivedRecorded: false
+  }), 0);
+  assert.equal(paymentAmountReceived({ amount: 42727, totalAmount: 42727 }, true), 0);
+  assert.equal(paymentAmountReceived({
+    amount: 500,
+    totalAmount: 500,
+    amountReceivedRecorded: true
+  }), 500);
 });
 
 test('calculates split and interstate GST after applying discount', () => {

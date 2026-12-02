@@ -6,6 +6,15 @@ export function paymentMilestonesForInvoice(milestones, invoice, leadId = invoic
     && (!invoice?.projectId || !milestone.projectId || milestone.projectId === invoice.projectId));
 }
 
+export function paymentAmountReceived(payment, generatedAdvance = false) {
+  const amount = Number(payment?.totalAmount ?? (Number(payment?.amount) || 0) + (Number(payment?.gstAmount) || 0)) || 0;
+  if (payment?.amountReceivedRecorded === true) {
+    return amount;
+  }
+  if (payment?.amountReceivedRecorded === false || generatedAdvance) return 0;
+  return amount;
+}
+
 export function calculateInvoiceTotals(items, discountAmount = 0, taxMode = 'split') {
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('Add at least one invoice item.');
