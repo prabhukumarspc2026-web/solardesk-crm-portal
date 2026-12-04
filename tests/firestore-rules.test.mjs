@@ -142,6 +142,9 @@ before(async () => {
       setDoc(doc(db, 'installations/installation-a'), {
         tenantId: 'tenant-a', assignedTo: 'owner-a'
       }),
+      setDoc(doc(db, 'installations/installation-technician-a'), {
+        tenantId: 'tenant-a', assignedTo: 'project-executive-a'
+      }),
       setDoc(doc(db, 'surveys/survey-a'), {
         tenantId: 'tenant-a', assignedTo: 'owner-a'
       }),
@@ -787,4 +790,91 @@ test('keeps finance documents tenant-isolated and confirmed payments immutable',
   await assertFails(updateDoc(paymentRef, { amount: 500 }));
   await assertFails(getDoc(doc(ownerA, 'payments/finance-payment-b')));
   await assertFails(getDoc(doc(ownerB, 'invoices/invoice-a')));
+});
+
+test('limits technical installation updates to valid submission and supervisor review transitions', async () => {
+  const technician = testEnv.authenticatedContext('project-executive-a').firestore();
+  const manager = testEnv.authenticatedContext('project-manager-a').firestore();
+  const technicalRef = doc(technician, 'technicalInstallations/installation-technician-a');
+  await assertSucceeds(setDoc(technicalRef, {
+    tenantId: 'tenant-a',
+    projectId: 'installation-technician-a',
+    assignedTo: 'project-executive-a',
+    createdBy: 'project-executive-a',
+    status: 'DRAFT',
+    version: 1,
+    fields: {},
+    panelSerials: [],
+    equipmentChecks: {},
+    qualityChecks: {},
+    photos: {},
+    completedSteps: [],
+    signatureData: '',
+    auditTrail: []
+  }));
+  await assertFails(updateDoc(technicalRef, {
+    status: 'APPROVED',
+    approvedBy: 'project-executive-a',
+    version: 2
+  }));
+  await assertFails(updateDoc(
+    doc(manager, 'technicalInstallations/installation-technician-a'),
+    { status: 'APPROVED', approvedBy: 'project-manager-a', version: 2 }
+  ));
+  await assertSucceeds(updateDoc(technicalRef, {
+    status: 'AWAITING_REVIEW',
+    submittedBy: 'project-executive-a',
+    submittedAt: new Date().toISOString(),
+    version: 2
+  }));
+  await assertFails(updateDoc(technicalRef, {
+    status: 'CHANGES_REQUESTED',
+    changeRequest: 'Technician cannot review submitted records.',
+    version: 3
+  }));
+  await assertSucceeds(updateDoc(
+    doc(manager, 'technicalInstallations/installation-technician-a'),
+    {
+      status: 'APPROVED',
+      approvedBy: 'project-manager-a',
+      approvedAt: new Date().toISOString(),
+      version: 3
+    }
+  ));
+  await assertFails(updateDoc(
+    doc(manager, 'technicalInstallations/installation-technician-a'),
+    { status: 'DRAFT', version: 4 }
+  ));
+});
+
+test('requires a tenant-scoped sequence number when creating a project', async () => {
+  const db = testEnv.authenticatedContext('owner-a').firestore();
+  const projectRef = doc(db, 'installations/P-001');
+  const sequenceRef = doc(db, 'projectSequences/tenant-a');
+  const batch = writeBatch(db);
+  batch.set(projectRef, {
+    tenantId: 'tenant-a',
+    projectNo: 'P-001',
+    sequence: 1,
+    leadId: 'lead-a',
+    assignedTo: 'owner-a',
+    createdBy: 'owner-a'
+  });
+  batch.set(sequenceRef, {
+    tenantId: 'tenant-a',
+    value: 1,
+    latestProjectId: 'P-001',
+    updatedBy: 'owner-a',
+    updatedAt: new Date().toISOString()
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertFails(setDoc(doc(db, 'installations/PROJECT-arbitrary'), {
+    tenantId: 'tenant-a',
+    projectNo: 'PROJECT-arbitrary',
+    sequence: 2,
+    leadId: 'lead-a',
+    assignedTo: 'owner-a',
+    createdBy: 'owner-a'
+  }));
 });

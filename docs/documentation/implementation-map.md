@@ -66,9 +66,9 @@ The project record is canonical for documentation checklists, portal tracking, s
 
 ## Storage
 
-The repository does not currently have a file-upload service or private object-storage integration. Existing supporting document fields store URLs/references only.
+Technical Installation now stores its photos and customer signatures in tenant/project-scoped Firebase Storage paths, with access rules in `storage.rules`. This upload path is limited to technical installation evidence; general supporting document fields still store URLs/references only, and the documentation module does not yet have a general private-document upload workflow.
 
-Before implementing Specs 03-05:
+Before implementing general document uploads for Specs 03-05:
 
 - Add a private-storage provider and signed-download flow outside public Firestore URLs.
 - Add malware scanning and MIME/content validation.

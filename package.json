@@ -14,7 +14,9 @@
     "test:documentation": "node --test tests/documentation-workflows.test.mjs",
     "test:project-documentation": "node --test tests/project-documentation.test.mjs",
     "test:file-storage": "node --test tests/file-storage-verification.test.mjs",
-    "test:customer-upload": "node --test tests/customer-upload.test.mjs"
+    "test:customer-upload": "node --test tests/customer-upload.test.mjs",
+    "test:technical-installation": "node --test tests/installation-technical.test.mjs",
+    "test:project-sequence": "node --test tests/project-sequence.test.mjs"
   },
   "dependencies": {
     "firebase-admin": "^14.5.0"

@@ -23,6 +23,7 @@ import {
   validateBomQuantity,
   validateMilestones
 } from './quotation-config.js';
+import { formatProjectId, nextProjectSequence } from './project-sequence.js';
 import {
   QUOTATION_STATUSES,
   associateUnlinkedBookingAdvances,
@@ -105,6 +106,16 @@ import {
   serializeDocumentationCsv,
   updateDocumentationTask
 } from './documentation-queue.js';
+import {
+  TECHNICAL_CHECKS,
+  TECHNICAL_EQUIPMENT,
+  TECHNICAL_PHOTOS,
+  TECHNICAL_STEPS,
+  createTechnicalInstallation,
+  reviewTechnicalInstallation,
+  submitTechnicalInstallation,
+  validateTechnicalStep
+} from './installation-technical.js';
 
 /* SolarDesk CRM — functional browser demo and Firebase-powered multi-user portal. */
 (()=>{
@@ -224,6 +235,9 @@ const PAYMENT_MODES=['UPI','Bank transfer','Cheque','Cash','Payment gateway','Ot
 function defaultInvoiceSettings(){return {invoicePrefix:'INV',taxMode:'split',gstin:'',address:'',state:'',bankName:'',bankAccount:'',ifsc:'',paymentTerms:'Due within 15 days',reminderOffsets:[3,0,7],milestones:DEFAULT_PAYMENT_MILESTONES.map(item=>({...item}))}}
 const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationPreview:['Quotation Generator','PRODUCT-BASED QUOTATIONS','Build a solar proposal from inventory products, additional charges, GST and payment milestones.'],bomTemplates:['BOM Templates','REUSABLE BILL OF MATERIALS','Configure active material lists and quantity rules used by the Quotation Generator.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],documentation:['Documentation','DOCUMENTATION CONFIGURATION','Manage document types and versioned workflow templates.'],documentationTasks:['Documentation Tasks','PROJECT DOCUMENTATION WORK QUEUE','Review assigned document, authority and subsidy actions.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My & Company Profile','ACCOUNT & QUOTATION DEFAULTS','Manage your account, company details and default quotation text.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
 let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],subsidyClaims:[],subsidyReceipts:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],documentationTypes:[],workflowTemplates:[],workflowRules:[],documentTemplates:[],generationJobs:[],portalApplications:[],portalStatusEvents:[],documentationTasks:[],reminderRules:[],notificationOutbox:[],projectChecklists:[],checklistItems:[],documentVersions:[],documentReviews:[],uploadGrants:[],customerUploadGrants:[],uploadGrantEvents:[],consentRecords:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages',quotationPreviewState=null,documentationTab='types';
+PAGES.technicalInstallation=['Technical Installation','FIELD EXECUTION & QUALITY','Capture project equipment, installation checks, test records and customer acknowledgement.'];
+db.technicalInstallations=[];
+let technicalProjectId='',technicalStep=0,technicalDraft=null,technicalCameraStream=null,technicalCameraTimer=null;
 const requestedDemo=new URLSearchParams(window.location.search).get('demo')==='1';
 const requestedPlan=new URLSearchParams(window.location.search).get('plan');
 const requestedDemoPlan=requestedDemo&&Object.prototype.hasOwnProperty.call(PLAN_LIMITS,requestedPlan)?requestedPlan:null;
@@ -274,7 +288,7 @@ function userPlanLimitError(existing,profile){if(!profile.active)return'';if(exi
 function applyDemoPlan(planId){const plan=PLAN_LIMITS[planId];if(!isDemo||!plan)throw Error('Choose a valid plan from the demo portal.');db.workspace.plan=planId;const eligible=db.users.filter(user=>user.role!=='super_admin'),priority=user=>['business_owner','admin'].includes(user.role)?0:user.id===uid()?1:2,remainingCaps={...plan.roleCaps},activeUsers=eligible.filter(user=>user.active===true).sort((a,b)=>priority(a)-priority(b));let deactivatedCount=0,activatedCount=0;for(const user of activeUsers){const role=canonicalRole(user.role);if((remainingCaps[role]||0)>0){if(Number.isFinite(remainingCaps[role]))remainingCaps[role]--}else{user.active=false;user.seatLimitDeactivated=true;deactivatedCount++}}const activeCounts=Object.fromEntries(Object.keys(plan.roleCaps).map(role=>[role,activeRoleCount(role,eligible)]));for(const user of eligible.filter(user=>user.active!==true&&user.seatLimitDeactivated!==false).sort((a,b)=>priority(a)-priority(b))){const role=canonicalRole(user.role),cap=planRoleLimit(role,plan);if((activeCounts[role]||0)<cap){user.active=true;user.seatLimitDeactivated=false;activeCounts[role]++;activatedCount++}}db.workspace.activeUserCount=eligible.filter(user=>user.active===true).length;const signedInUser=db.users.find(user=>user.id===uid());if(signedInUser&&signedInUser.role!=='super_admin'&&!signedInUser.active){const fallback=db.users.find(user=>user.active===true&&['business_owner','admin'].includes(user.role))||db.users.find(user=>user.active===true&&user.role!=='super_admin');if(fallback){currentUser=normalizeUser(fallback);try{localStorage.setItem(demoUserStorageKey,fallback.id)}catch{}}}saveDemo();return {activatedCount,deactivatedCount}}
 function planSeatChangeNote(changes,seats){const parts=[];if(changes.deactivatedCount)parts.push(`${changes.deactivatedCount} account${changes.deactivatedCount===1?' was':'s were'} disabled`);if(changes.activatedCount)parts.push(`${changes.activatedCount} previously plan-disabled account${changes.activatedCount===1?' was':'s were'} reactivated`);return parts.length?` ${parts.join('; ')} to fit the ${planSeatLabelFor(seats)} plan allocation.`:''}
 function documentationEnabled(){return isDemo || superAdmin() || db.workspace?.documentationEnabled===true}
-function featurePageAllowed(page){if(page==='documentation')return documentationEnabled()&&businessManager();if(page==='documentationTasks')return documentationEnabled()&&!superAdmin();if(['quotationPreview','quotations','bomTemplates'].includes(page))return !superAdmin()&&planHasFeature('quotations');if(page==='quotationConfig')return false;if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
+function featurePageAllowed(page){if(page==='documentation')return documentationEnabled()&&businessManager();if(page==='documentationTasks')return documentationEnabled()&&!superAdmin();if(page==='technicalInstallation')return !superAdmin()&&planHasFeature('installations')&&(businessManager()||salesManager()||projectManager()||currentUser?.role==='project_executive');if(['quotationPreview','quotations','bomTemplates'].includes(page))return !superAdmin()&&planHasFeature('quotations');if(page==='quotationConfig')return false;if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
 function updateSalesLinks(){
  const email=String(window.SOLARCRM_SALES_EMAIL||'').trim(),phone=String(window.SOLARCRM_WHATSAPP_NUMBER||'').replace(/\D/g,''),salesPhone=String(window.SOLARCRM_SALES_PHONE||'').replace(/\D/g,''),booking=String(window.SOLARCRM_DEMO_BOOKING_URL||'').trim();
  const validEmail=/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email),validPhone=phone.length>=8,validSalesPhone=salesPhone.length>=10&&salesPhone.length<=15;
@@ -308,7 +322,7 @@ function seed(){
  const leads=customers.map((customerName,i)=>({id:'L-'+String(i+1).padStart(3,'0'),customerName,phone:'9'+String(100000000+i*89331).padStart(9,'0'),city:city[i],category:cap[i]<=10?'Residential':cap[i]>=100?'Industrial':'Commercial',capacityKw:cap[i],monthlyBill:Math.round(cap[i]*460),source:SOURCES[i%SOURCES.length],assignedTo:users[(i%7)+3].id,stage:status[i],nextFollowUp:isoOffset((i%9)-4),notes:i%3===0?'Customer requested competitive pricing and a detailed site assessment.':'',createdAt:new Date(Date.now()-(i+2)*86400000).toISOString(),createdBy:users[(i%7)+3].id,updatedAt:stamp()}));
  const quotations=leads.filter(l=>['Quotation Sent','Negotiation','Won','Lost'].includes(l.stage)).map((l,i)=>{const taxableValue=Math.round(l.capacityKw*(l.capacityKw<=10?53000:43000)),gstRate=DEFAULT_GST_RATE,gstAmount=Math.round(taxableValue*gstRate/100),price=taxableValue+gstAmount,centralSubsidy=centralSubsidyEstimate(l.capacityKw,l.category);return {id:'Q-'+String(i+1).padStart(3,'0'),leadId:l.id,assignedTo:l.assignedTo,capacityKw:l.capacityKw,taxableValue,gstRate,gstAmount,cgstAmount:gstAmount/2,sgstAmount:gstAmount/2,price,customerPayable:Math.max(0,price-centralSubsidy),centralSubsidy,stateSubsidy:0,lineItems:[{productName:'Solar project supply and installation (demo)',quantity:1,unitPrice:taxableValue,gstRate}],status:l.stage==='Won'?'Accepted':l.stage==='Lost'?'Rejected':i%3===0?'Revised':'Sent',systemType:i%4===0?'Hybrid':'On-grid',validUntil:isoOffset(30),...DEFAULT_QUOTATION_TERMS,notes:'Sample proposal only. Confirm product-specific GST, installation scope and current subsidy eligibility before issuing.',createdAt:stamp(),createdBy:l.assignedTo}});
  const followups=leads.slice(0,15).map((l,i)=>({id:'F-'+i,leadId:l.id,assignedTo:l.assignedTo,type:['Phone Call','WhatsApp','Site Visit','Customer Meeting'][i%4],dueDate:isoOffset((i%9)-4),status:i%5===0?'Completed':'Scheduled',notes:i%2?'Discuss pricing and timelines.':'Collect EB bill and arrange technical visit.',createdBy:l.assignedTo,createdAt:stamp()}));
- const installations=leads.filter(l=>l.stage==='Won').map((l,i)=>({id:'I-'+i,leadId:l.id,assignedTo:users[10+(i%5)].id,capacityKw:l.capacityKw,status:INSTALLSTATUS[(i*2+1)%INSTALLSTATUS.length],targetDate:isoOffset(14+i*7),installer:'Partner EPC '+(i+1),notes:'Material order and site coordination in progress.',createdAt:stamp(),createdBy:l.assignedTo}));
+ const installations=leads.filter(l=>l.stage==='Won').map((l,i)=>({id:formatProjectId(i+1),projectNo:formatProjectId(i+1),sequence:i+1,leadId:l.id,assignedTo:users[10+(i%5)].id,capacityKw:l.capacityKw,status:INSTALLSTATUS[(i*2+1)%INSTALLSTATUS.length],targetDate:isoOffset(14+i*7),installer:'Partner EPC '+(i+1),notes:'Material order and site coordination in progress.',createdAt:stamp(),createdBy:l.assignedTo}));
  const payments=installations.map((p,i)=>({id:'P-'+i,leadId:p.leadId,assignedTo:p.assignedTo,kind:'Advance',amount:Math.round(p.capacityKw*43000*.2),status:i%3===0?'Pending':'Received',dueDate:isoOffset(i-3),createdAt:stamp(),createdBy:p.assignedTo}));
  const demoSolarData=createDemoSolarData(stamp());
  const inventory=createDemoInventoryProducts(demoSolarData);
@@ -363,7 +377,7 @@ function seed(){
   {id:'WR-001',tenantId:'demo-workspace',templateVersionId:'WF-TN-SUBSIDY-DRAFT',documentTypeId:'DOC-ELECTRICITY-BILL',stageCode:'Site Survey Scheduled',requirement:'REQUIRED',condition:{field:'schemeCode',operator:'equals',value:'PM_SURYA_GHAR'},assignedRole:'documentation_executive',reviewRequired:true,dueOffsetDays:2,anchorEvent:'PROJECT_CREATED',sortOrder:10,allowWaiver:false,allowMultiple:false,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
   {id:'WR-002',tenantId:'demo-workspace',templateVersionId:'WF-TN-SUBSIDY-DRAFT',documentTypeId:'DOC-PORTAL-ACK',stageCode:'Subsidy Disbursement',requirement:'CONDITIONAL',condition:{field:'schemeCode',operator:'equals',value:'PM_SURYA_GHAR'},assignedRole:'documentation_executive',reviewRequired:true,dueOffsetDays:30,anchorEvent:'APPLICATION_SUBMITTED',sortOrder:20,allowWaiver:true,allowMultiple:false,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'}
  ];
- return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,documentationEnabled:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings,workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones,paymentReceipts:[],paymentReminders:[],surveys,subsidies,subsidyClaims:[],subsidyReceipts:[],loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,documentationTypes,workflowTemplates,workflowRules,documentTemplates:[],generationJobs:[],portalApplications:[],portalStatusEvents:[],documentationTasks:[],reminderRules:[],notificationOutbox:[],projectChecklists:[],checklistItems:[],documentVersions:[],documentReviews:[],uploadGrants:[],customerUploadGrants:[],uploadGrantEvents:[],consentRecords:[],stockMovements,amcs,serviceTickets,history:[]};
+ return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,documentationEnabled:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings,workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,technicalInstallations:[],payments,invoices:[],creditNotes:[],paymentMilestones,paymentReceipts:[],paymentReminders:[],surveys,subsidies,subsidyClaims:[],subsidyReceipts:[],loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,documentationTypes,workflowTemplates,workflowRules,documentTemplates:[],generationJobs:[],portalApplications:[],portalStatusEvents:[],documentationTasks:[],reminderRules:[],notificationOutbox:[],projectChecklists:[],checklistItems:[],documentVersions:[],documentReviews:[],uploadGrants:[],customerUploadGrants:[],uploadGrantEvents:[],consentRecords:[],stockMovements,amcs,serviceTickets,history:[]};
 }
 function saveDemo(){if(isDemo)try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(e){console.warn('Demo browser storage unavailable',e)}}
 function mergeDemoQuotationConfigurations(configurations,defaults){
@@ -538,11 +552,11 @@ function mergeDemoSolarKits(kits,defaults,refreshDemoSource=false){
  }
  return result.map(kit=>({...normalizeSolarKitMaterials(kit),pricing:[]}));
 }
-function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','subsidyClaims','subsidyReceipts','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders','documentationTypes','workflowTemplates','workflowRules','documentTemplates','generationJobs','portalApplications','portalStatusEvents','documentationTasks','reminderRules','notificationOutbox','projectChecklists','checklistItems','documentVersions','documentReviews','uploadGrants','customerUploadGrants','uploadGrantEvents','consentRecords',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits,Number(db.demoMaterialMasterVersion||0)<7);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
+function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','subsidyClaims','subsidyReceipts','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders','documentationTypes','workflowTemplates','workflowRules','documentTemplates','generationJobs','portalApplications','portalStatusEvents','documentationTasks','technicalInstallations','reminderRules','notificationOutbox','projectChecklists','checklistItems','documentVersions','documentReviews','uploadGrants','customerUploadGrants','uploadGrantEvents','consentRecords',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits,Number(db.demoMaterialMasterVersion||0)<7);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}let demoProjectSequence=0;for(const project of db.installations){const match=String(project.projectNo||project.id||'').match(/^P-(\d+)$/i);if(!project.projectNo){while(db.installations.some(item=>item!==project&&item.projectNo===formatProjectId(demoProjectSequence+1)))demoProjectSequence++;demoProjectSequence=Math.max(demoProjectSequence+1,Number(match?.[1]||0));project.projectNo=formatProjectId(demoProjectSequence);project.sequence=demoProjectSequence}else demoProjectSequence=Math.max(demoProjectSequence,Number(project.sequence)||Number(match?.[1])||0)}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
 function loginError(e){let msg=e?.message||'Unable to sign in.';if(msg.includes('auth/invalid-credential')||msg.includes('auth/wrong-password'))msg='Incorrect email or password.';if(msg.includes('auth/operation-not-allowed'))msg='Google sign-in is not enabled for this Firebase project. Ask the administrator to enable the Google provider.';if(msg.includes('auth/unauthorized-domain'))msg='This website domain is not authorized for Firebase sign-in. Ask the administrator to add it in Firebase Authentication settings.';if(msg.includes('auth/popup-blocked'))msg='The Google sign-in popup was blocked. Allow popups for this site and try again.';if(msg.includes('Missing or insufficient permissions'))msg='You do not have permission for this workspace. Check the user profile and Firestore rules.';$('#login-error').textContent=msg;toast(msg,true)}
 async function initFirebase(){
- isDemo=false;$('#login').classList.remove('hidden');const v='13.1.0';const [app,auth,store]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`)]);
- const a=app.initializeApp(window.SOLARCRM_FIREBASE_CONFIG);fb={auth:auth.getAuth(a),store:store.getFirestore(a),authApi:auth,api:store};
+ isDemo=false;$('#login').classList.remove('hidden');const v='13.1.0';const [app,auth,store,storage]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-storage.js`)]);
+ const a=app.initializeApp(window.SOLARCRM_FIREBASE_CONFIG);fb={auth:auth.getAuth(a),store:store.getFirestore(a),authApi:auth,api:store,storage:storage.getStorage(a),storageApi:storage};
  auth.onAuthStateChanged(fb.auth,async u=>{if(!u){currentUser=null;currentPage='dashboard';restoredPageIdentity='';$('#app').classList.add('hidden');$('#public-site').classList.add('hidden');$('#login').classList.remove('hidden');return}try{
    const snap=await store.getDoc(store.doc(fb.store,'users',u.uid));if(!snap.exists()||snap.data().active!==true){await auth.signOut(fb.auth);toast('Account has no active CRM profile. Ask the administrator to add your UID to users.',true);return}
    currentUser=normalizeUser({id:u.uid,uid:u.uid,...snap.data()});if(superAdmin()){await fetchWorkspaces();const savedWorkspace=localStorage.getItem('solardesk-super-admin-workspace'),selected=db.workspaces.find(workspace=>workspace.id===savedWorkspace)||db.workspaces[0];if(selected){db.workspace=selected;currentPage='dashboard';await fetchRecords()}else currentPage='subscription'}else{if(typeof tenantId()!=='string'||!tenantId())throw Error('Your CRM profile is missing its company workspace. Ask the administrator to finish workspace setup.');await fetchRecords()}showApp();
@@ -589,6 +603,7 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  if(!PLAN_LIMITS[workspace.plan])throw Error('The company workspace has an invalid subscription tier. Ask the administrator to correct it.');
  db.workspace=workspace;
  const baseCols=['leads','followups','quotations','salesOrders','installations','surveys','catalog','solarKits','history','subsidyClaims','subsidyReceipts','documentationTypes','workflowTemplates','workflowRules','documentTemplates','generationJobs','portalApplications','portalStatusEvents','documentationTasks','projectChecklists','checklistItems','documentVersions','documentReviews','uploadGrants','customerUploadGrants','uploadGrantEvents','consentRecords',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)];
+ if(superAdmin()||planHasFeature('installations'))baseCols.push('technicalInstallations');
  if(elevated())baseCols.push('reminderRules');
  const featureCols=Object.keys(TIER_FEATURES).filter(name=>superAdmin()||planHasFeature(name));
  const financeCols=superAdmin()||planHasFeature('payments')?['invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders']:[];
@@ -628,9 +643,43 @@ function historyValue(field,value){if(value===undefined||value===null||value==='
 function nextQuotationSequence(){return Math.max(0,...(db.quotations||[]).map(quote=>{const match=String(quote.quotationNumber||quote.id||'').match(/^Q-(\d+)$/i);return Math.max(num(quote.sequence),Number(match?.[1]||0))}))+1}
 function formatQuotationNumber(sequence){return `Q-${String(sequence).padStart(3,'0')}`}
 function quotationReference(quote){return quote?.quotationNumber||quote?.id||'Quotation'}
+function projectReference(project){return project?.projectNo||project?.id||'Project'}
+async function createProjectRecord(item){
+ const initialSequence=nextProjectSequence(db.installations||[])-1;
+ if(isDemo){
+  let sequence=initialSequence,projectId;
+  do{sequence++;projectId=formatProjectId(sequence)}while((db.installations||[]).some(project=>project.id===projectId));
+  const project={...item,id:projectId,projectNo:projectId,sequence};
+  db.installations.unshift(project);saveDemo();return project
+ }
+ const {doc,runTransaction}=fb.api,sequenceRef=doc(fb.store,'projectSequences',tenantId());
+ let savedProject;
+ await runTransaction(fb.store,async transaction=>{
+  const sequenceSnapshot=await transaction.get(sequenceRef);
+  let sequence=Math.max(sequenceSnapshot.exists()?num(sequenceSnapshot.data().value):0,initialSequence);
+  let projectRef,projectSnapshot,projectId;
+  do{
+   sequence++;
+   projectId=formatProjectId(sequence);
+   projectRef=doc(fb.store,'installations',projectId);
+   projectSnapshot=await transaction.get(projectRef)
+  }while(projectSnapshot.exists());
+  savedProject={...item,tenantId:tenantId(),projectNo:projectId,sequence};
+  const sequenceData={tenantId:tenantId(),value:sequence,latestProjectId:projectId,updatedAt:stamp(),updatedBy:uid()};
+  if(sequenceSnapshot.exists())transaction.update(sequenceRef,sequenceData);
+  else transaction.set(sequenceRef,sequenceData);
+  transaction.set(projectRef,savedProject)
+ });
+ db.installations=db.installations||[];
+ db.installations.unshift({id:savedProject.projectNo,...savedProject});
+ return db.installations[0]
+}
 async function writeRecord(col,item,id){item={...item,tenantId:tenantId()};const recordType=HISTORY_TYPES[col],tracksHistory=Boolean(recordType),previous=tracksHistory?db[col].find(r=>r.id===id):null;let recordId=id;
- if(isDemo){db[col]=db[col]||[];if(id){let i=db[col].findIndex(r=>r.id===id);if(i>=0)db[col][i]={...db[col][i],...item};else throw Error('Record not found')}else{if(col==='quotations'){const sequence=nextQuotationSequence();item={...item,sequence,quotationNumber:formatQuotationNumber(sequence)}}item.id=col.slice(0,1).toUpperCase()+'-'+Date.now().toString(36)+Math.floor(Math.random()*999);db[col].unshift(item);recordId=item.id}saveDemo()}
+ if(isDemo){db[col]=db[col]||[];if(id){let i=db[col].findIndex(r=>r.id===id);if(i>=0)db[col][i]={...db[col][i],...item};else throw Error('Record not found')}else if(col==='installations'){const project=await createProjectRecord(item);recordId=project.id;item=project}else{if(col==='quotations'){const sequence=nextQuotationSequence();item={...item,sequence,quotationNumber:formatQuotationNumber(sequence)}}item.id=col.slice(0,1).toUpperCase()+'-'+Date.now().toString(36)+Math.floor(Math.random()*999);db[col].unshift(item);recordId=item.id}if(col!=='installations')saveDemo()}
  else if(id){await fb.api.updateDoc(fb.api.doc(fb.store,col,id),{...item,tenantId:tenantId()});db[col]=db[col]||[];const index=db[col].findIndex(record=>record.id===id);if(index>=0)db[col][index]={...db[col][index],...item}}
+ else if(col==='installations'){
+  const project=await createProjectRecord(item);recordId=project.id;item=project
+ }
  else if(col==='quotations'){
   const {collection,doc,runTransaction}=fb.api,quoteRef=doc(collection(fb.store,col)),sequenceRef=doc(fb.store,'quotationSequences',tenantId());let savedRecord;
   await runTransaction(fb.store,async transaction=>{
@@ -757,11 +806,11 @@ function table(headers,body){
  return `<div class="table-scroll"><table class="table"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${contents}</tbody></table></div>${controls}`
 }
 function pageHead(){
- const page=PAGES[currentPage],action=$('#main-action'),exportB=$('#export-btn');
+ const page=currentPage==='installations'&&technicalProjectId?PAGES.technicalInstallation:PAGES[currentPage],action=$('#main-action'),exportB=$('#export-btn');
  $('#app').classList.remove('dashboard-mode');$('#current-page').textContent=page[0];$('#page-eyebrow').textContent=page[1];$('#page-title').innerHTML=currentPage==='dashboard'?`Good day, <span>${esc((currentUser.name||'Owner').split(' ')[0])}</span> 👋`:esc(page[0]);$('#page-subtitle').textContent=currentPage==='salesTeam'&&canViewTeam('sales')&&!canManageTeam('sales')?'Read-only sales team roster. Contact an authorized manager to update access.':page[2];
  action.classList.remove('hidden');exportB.classList.toggle('hidden',!['dashboard','leads'].includes(currentPage));$('#lead-template-btn').classList.toggle('hidden',currentPage!=='leads');$('#lead-import-btn').classList.toggle('hidden',currentPage!=='leads');
  const captions={dashboard:'+ New Lead',leads:'+ New Lead',followups:'+ Add Follow-up',surveys:'+ New Survey',quotations:'+ New Quotation',installations:'+ New Project',subsidies:'+ Track Subsidy',invoices:'+ New Invoice',payments:'+ Record Payment',loans:'+ Track Loan',inventory:'+ Add Product',afterSales:'+ Add AMC',salesTeam:'+ Add Sales Team Member',projectTeam:'+ Add Project Team Member'};
- action.textContent=captions[currentPage]||'';const teamHasNoPlanSlots=['salesTeam','projectTeam'].includes(currentPage)&&!teamHasAvailableRole(currentPage==='salesTeam'?'sales':'project');action.classList.toggle('hidden',currentPage==='profile'||currentPage==='reports'||currentPage==='quotationPreview'||currentPage==='bomTemplates'||(currentPage==='invoices'&&!canManageFinance())||(currentPage==='inventory'&&!canManageInventory())||currentPage==='subscription'||(currentPage==='salesTeam'&&!canManageTeam('sales'))||(currentPage==='projectTeam'&&!canManageTeam('project'))||teamHasNoPlanSlots||!featurePageAllowed(currentPage));$('#nav-leads').textContent=db.leads.length;
+ action.textContent=captions[currentPage]||'';const teamHasNoPlanSlots=['salesTeam','projectTeam'].includes(currentPage)&&!teamHasAvailableRole(currentPage==='salesTeam'?'sales':'project');action.classList.toggle('hidden',currentPage==='technicalInstallation'||Boolean(technicalProjectId)||currentPage==='profile'||currentPage==='reports'||currentPage==='quotationPreview'||currentPage==='bomTemplates'||(currentPage==='invoices'&&!canManageFinance())||(currentPage==='inventory'&&!canManageInventory())||currentPage==='subscription'||(currentPage==='salesTeam'&&!canManageTeam('sales'))||(currentPage==='projectTeam'&&!canManageTeam('project'))||teamHasNoPlanSlots||!featurePageAllowed(currentPage));$('#nav-leads').textContent=db.leads.length;
  document.querySelectorAll('.nav-item').forEach(button=>{button.classList.toggle('active',button.dataset.page===currentPage);if(button.dataset.page)button.classList.toggle('hidden',!featurePageAllowed(button.dataset.page))});
  const salesTeamVisible=canViewTeam('sales'),projectTeamVisible=canViewTeam('project'),teamManagementVisible=salesTeamVisible||projectTeamVisible;
  $('.nav-caption-bottom').classList.toggle('hidden',!teamManagementVisible);$('#team-link').classList.toggle('hidden',!salesTeamVisible);$('#project-team-link').classList.toggle('hidden',!projectTeamVisible)
@@ -1772,8 +1821,6 @@ async function reconcileAcceptedQuotations(){
  for(const quote of db.quotations||[]){
   if(normalizeQuotationStatus(quote.status)!=='Accepted')continue;
   const order=await ensureSalesOrderForAcceptedQuotation(quote);
-  const projectId=(db.installations||[]).find(project=>project.orderId===order.id||project.quotationId===quote.id)?.id||`PROJECT-${order.id}`;
-  await ensureProjectPaymentMilestones(quote.leadId,projectId);
   await ensureBookingAdvancePayment(quote,order);
   await ensureProjectForAcceptedQuotation(quote,order)
  }
@@ -1797,7 +1844,6 @@ async function transitionQuotation(quote,target,reason=''){
  await writeRecord('quotations',data,quote.id);
  if(next==='Accepted'){
   const accepted=db.quotations.find(item=>item.id===quote.id),lead=leadOf(quote.leadId),order=await ensureSalesOrderForAcceptedQuotation(accepted);
-  await ensureProjectPaymentMilestones(accepted.leadId,`PROJECT-${order.id}`);
   await ensureBookingAdvancePayment(accepted,order);
   if(lead.stage!=='Won')await writeRecord('leads',{stage:'Won',orderId:order.id,updatedAt:stamp()},lead.id);
   else if(lead.orderId!==order.id)await writeRecord('leads',{orderId:order.id,updatedAt:stamp()},lead.id);
@@ -2104,7 +2150,333 @@ async function saveMaterialMasterQuotation(){
  if(data.status!=='Pending Approval')printQuote(id)
 }
 function progress(project){if(project&&Array.isArray(project.milestones))return Math.round(project.milestones.filter(item=>item.status==='Completed').length/INSTALLSTATUS.length*100);const stage=INSTALLSTATUS.indexOf(typeof project==='string'?project:project?.status);return Math.round((Math.max(0,stage)+1)/INSTALLSTATUS.length*100)}
-function renderInstallations(){let rows=matching(visible(db.installations),p=>[leadOf(p.leadId)?.customerName,p.installer,p.status].join(' '));return `<div class="stat-grid">${displayCard('Total projects',String(rows.length),'Confirmed installations','▧','blue')}${displayCard('Capacity booked',fmtKw(rows.reduce((s,p)=>s+num(p.capacityKw),0)),'Combined solar capacity','☀','green')}${displayCard('Commissioned',String(rows.filter(p=>p.status==='Handover').length),'Ready or delivered','✓','violet')}${displayCard('In progress',String(rows.filter(p=>p.status!=='Handover').length),'Active installation jobs','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Project delivery tracker</div><div class="panel-subtitle">Ten milestones from material procurement to customer handover</div></div>${filterBar('Search projects...',INSTALLSTATUS,'All phases')}</div>${table(['Project','Capacity','EPC / Installer','Target date','Progress','Stage','Action'],rows.map(p=>{const lead=leadOf(p.leadId);return `<tr><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(lead?.city||'')}</small><small>${phoneLink(lead?.phone)}</small></td><td>${fmtKw(p.capacityKw)}</td><td>${esc(p.installer||'Not assigned')}</td><td>${dateLabel(p.targetDate)}</td><td><span class="progress-track"><i style="width:${progress(p)}%"></i></span>${progress(p)}%</td><td>${tag(p.status)}</td><td><button class="cell-action" data-act="edit-installation" data-id="${esc(p.id)}">Update</button><button class="cell-action" data-act="documentation-installation" data-id="${esc(p.id)}">Documentation</button></td></tr>`}).join(''))}</div>`}
+function technicalPanelCount(project){
+ const quote=(db.quotations||[]).find(item=>item.id===project.quotationId);
+ const system=quote?.configurationSnapshot?.system||{};
+ const count=num(system.panelQuantity);
+ return Number.isInteger(count)&&count>0?count:null
+}
+function technicalBatteryRequired(project){
+ const quote=(db.quotations||[]).find(item=>item.id===project.quotationId),system=quote?.configurationSnapshot?.system||{};
+ return num(system.batteryQuantity)>0||/hybrid|off-grid/i.test(`${quote?.systemType||''} ${system.systemType||''}`)
+}
+function technicalProject(projectId=technicalProjectId){return (db.installations||[]).find(item=>item.id===projectId)}
+function renderTechnicalHome(){
+ const projects=matching(visible(db.installations||[]),project=>[leadOf(project.leadId)?.customerName,project.id,project.status,project.installer].join(' '));
+ const rows=projects.map(project=>{
+  const lead=leadOf(project.leadId),record=(db.technicalInstallations||[]).find(item=>item.projectId===project.id),owner=personOf(project.assignedTo);
+  return `<tr><td><strong>${esc(lead?.customerName||'Customer')}</strong><small>${esc(projectReference(project))} · ${esc(lead?.city||'')}</small></td><td>${fmtKw(project.capacityKw)}</td><td>${esc(owner)}</td><td>${tag(record?.status||'NOT STARTED')}</td><td>${record?.updatedAt?dateLabel(record.updatedAt.slice(0,10)):'—'}</td><td><button class="cell-action" data-technical-open="${esc(project.id)}">${record?'Open installation':'Start installation'}</button></td></tr>`
+ }).join('');
+ return `<div class="stat-grid">${displayCard('Assigned projects',String(projects.length),'Projects available to your role','▧','blue')}${displayCard('Awaiting review',String(projects.filter(project=>(db.technicalInstallations||[]).some(record=>record.projectId===project.id&&record.status==='AWAITING_REVIEW')).length),'Supervisor action required','◷','orange')}${displayCard('Approved',String(projects.filter(project=>(db.technicalInstallations||[]).some(record=>record.projectId===project.id&&record.status==='APPROVED')).length),'Technical records approved','✓','green')}${displayCard('Open work',String(projects.filter(project=>!(db.technicalInstallations||[]).some(record=>record.projectId===project.id&&record.status==='APPROVED')).length),'Draft, returned or not started','⌂','violet')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Technical installation work queue</div><div class="panel-subtitle">Projects are restricted to the signed-in user’s tenant and assignment.</div></div>${filterBar('Search customer or project...',[],'All statuses')}</div>${table(['Project / customer','System','Assigned technician','Technical status','Last updated','Action'],rows)}</div>`
+}
+const technicalRecordLocked=()=>technicalDraft?.status==='APPROVED'||technicalDraft?.status==='AWAITING_REVIEW';
+function technicalField(label,key,value='',type='text',extra=''){
+ return `<label class="form-field">${esc(label)}<input data-technical-field="${esc(key)}" type="${type}" value="${esc(value)}" ${extra} ${technicalRecordLocked()?'disabled':''}></label>`
+}
+function technicalOption(value,label,current){return `<option value="${esc(value)}" ${current===value?'selected':''}>${esc(label)}</option>`}
+function technicalSelect(label,key,options,current){
+ return `<label class="form-field">${esc(label)}<select data-technical-field="${esc(key)}" ${technicalRecordLocked()?'disabled':''}>${options.map(option=>technicalOption(option.value,option.label,current)).join('')}</select></label>`
+}
+function renderTechnicalStep(project,record){
+ const lead=leadOf(project.leadId),fields=record.fields||{},quote=(db.quotations||[]).find(item=>item.id===project.quotationId),locked=technicalRecordLocked();
+ if(!fields.installationDate)fields.installationDate=today();
+ if(!fields.siteReference&&lead?.city)fields.siteReference=lead.city;
+ switch(technicalStep){
+  case 0:return `<div class="form-grid">${technicalField('Project ID','projectId',projectReference(project),'text','readonly')}${technicalField('Customer','customerName',lead?.customerName||'','text','readonly')}${technicalField('Site address / city','siteAddress',[lead?.address,lead?.city].filter(Boolean).join(', ')||'','text','readonly')}${technicalField('Assigned technician','assignedName',personOf(project.assignedTo),'text','readonly')}${technicalField('Installation date','installationDate',fields.installationDate||today(),'date','required')}${technicalField('Location / GPS reference','siteReference',fields.siteReference||lead?.city||'','text','placeholder="Enter an authorized site reference" required')}</div><label class="technical-check"><input type="checkbox" data-technical-field="siteConfirmed" ${fields.siteConfirmed?'checked':''} ${locked?'disabled':''}> Confirm the correct customer and installation site</label><div class="info-note">Capture location only with permission. Record discrepancies for supervisor review. Do not invent coordinates.</div>`;
+  case 1:return `<div class="technical-scan"><video id="technical-camera" playsinline muted></video><div class="technical-scan-overlay">QR scanner · use camera or enter serial manually</div></div><div class="head-actions"><button class="btn subtle" type="button" data-technical-camera-start ${locked?'disabled':''}>Start camera scanner</button><button class="btn subtle" type="button" data-technical-camera-stop ${locked?'disabled':''}>Stop camera</button></div><div class="form-grid">${technicalField('Module serial number','panelSerialInput','','text','autocomplete="off" placeholder="Scan or enter unique serial"')}</div><div class="head-actions"><button class="btn primary" type="button" data-technical-add-panel ${locked?'disabled':''}>Add module serial</button></div><div class="info-note">Approved panel quantity: ${technicalPanelCount(project)??'Not available from the accepted quotation snapshot'} · ${record.panelSerials.length} registered. Repeated serials and BOM overruns are rejected.</div><div class="technical-serial-list">${record.panelSerials.map((serial,index)=>`<div class="technical-list-row"><span><strong>${index+1}.</strong> ${esc(serial)}</span><button class="cell-action" type="button" data-technical-remove-panel="${index}" ${locked?'disabled':''}>Remove</button></div>`).join('')||'<p class="muted-small">No module serials registered yet.</p>'}</div>`;
+  case 2:{
+   const eqOptions=[{value:'',label:'Select verification'},{value:'MATCHES_BOM',label:'Matches approved BOM'},{value:'DEVIATION',label:'Deviation · resolve before submission'},{value:'NOT_APPLICABLE',label:'Not applicable · justification required'}];
+   const equipment=TECHNICAL_EQUIPMENT.concat(technicalBatteryRequired(project)?['Battery / BMS']:[]);
+   return `<div class="form-grid">${technicalField('Inverter manufacturer','inverterMake',fields.inverterMake||'','text','required')}${technicalField('Model','inverterModel',fields.inverterModel||'','text','required')}${technicalField('Inverter serial number','inverterSerial',fields.inverterSerial||'','text','required')}${technicalField('Rated AC capacity','inverterCapacity',String(quote?.configurationSnapshot?.system?.inverterCapacityKw||quote?.capacityKw||project.capacityKw||''),'text','readonly')}${technicalSelect('Phase','phase',[{value:'',label:'Select phase'},{value:'Single Phase',label:'Single phase'},{value:'Three Phase',label:'Three phase'}],fields.phase||'')}${technicalSelect('Monitoring setup','monitoring',[{value:'',label:'Select status'},{value:'CONFIGURED',label:'Configured'},{value:'PENDING',label:'Pending'},{value:'NOT_APPLICABLE',label:'Not applicable'}],fields.monitoring||'')}</div><h3 class="section-caption">Balance of system · verify against approved BOM</h3>${equipment.map((item,index)=>`<div class="technical-list-row"><strong>${esc(item)}</strong>${technicalSelect('Verification',`equipment:${item}`,eqOptions,record.equipmentChecks[item]||'')}</div>`).join('')}${technicalField('Deviation / N/A justification','equipmentNotes',fields.equipmentNotes||'','text','placeholder="Explain any deviation or not-applicable item"')}<div class="info-note">Hybrid / off-grid systems include battery and BMS verification. A recorded deviation must be resolved and verified against the approved design before submission.</div>`
+  }
+  case 3:{
+   const options=[{value:'',label:'Select result'},{value:'PASS',label:'Pass'},{value:'FAIL',label:'Fail · blocks progression'},{value:'NOT_APPLICABLE',label:'Not applicable · justification required'}];
+   return `${TECHNICAL_CHECKS.map((item,index)=>`<div class="technical-list-row"><span>${esc(item)}</span>${technicalSelect('Result',`quality:${item}`,options,record.qualityChecks[item]||'')}</div>`).join('')}${technicalField('Exception notes','qualityNotes',fields.qualityNotes||'','text','placeholder="Explain any N/A result or rectification"')}<div class="info-note warning-note">Safety-critical failures block submission. Only qualified personnel should certify the installation checks.</div>`
+  }
+  case 4:return `<div class="info-note warning-note">Record actual instrument readings only. Follow the approved test procedure and engineer-approved acceptance limits. This form does not prescribe thresholds or authorize live-grid testing.</div><div class="form-grid">${technicalField('String / MPPT reference','stringReference',fields.stringReference||'','text','required placeholder="e.g. String 1 / MPPT 1"')}${technicalField('Open circuit voltage (V)','voc',fields.voc??'','number','min="0" step="any" required')}${technicalField('String current (A), as applicable','current',fields.current??'','number','min="0" step="any" required')}${technicalField('Insulation resistance (MΩ)','insulation',fields.insulation??'','number','min="0" step="any" required')}${technicalField('Earth resistance (Ω)','earth',fields.earth??'','number','min="0" step="any" required')}${technicalField('AC voltage (V)','acVoltage',fields.acVoltage??'','number','min="0" step="any" required')}${technicalField('Test instrument ID','instrumentId',fields.instrumentId||'','text','required')}${technicalSelect('Engineer result','testResult',[{value:'',label:'Select result'},{value:'PASS',label:'Pass'},{value:'FAIL',label:'Fail'},{value:'PENDING',label:'Pending'}],fields.testResult||'')}</div>${technicalField('Qualified engineer name / reference','engineerName',fields.engineerName||'','text','required')}<div class="info-note">Add a separate record per string, MPPT or earth point where applicable. Measurement is not proof of regulatory commissioning.</div>`;
+  case 5:return `<div class="technical-photo-grid">${TECHNICAL_PHOTOS.map((label,index)=>{const photo=record.photos[index],preview=photo?.demoData||window.__technicalPhotoUrls?.[photo?.storagePath]||'';return `<label class="technical-photo-card">${preview?`<img data-technical-photo-preview="${index}" src="${esc(preview)}" alt="${esc(label)}">`:'<span class="technical-photo-placeholder">▧</span>'}<strong>${esc(label)}</strong><small>${photo?'Evidence attached':'Required evidence'}</small><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" data-technical-photo="${index}" aria-label="${esc(label)}" ${locked?'disabled':''}></label>`}).join('')}</div><div class="info-note">Photos are private to the assigned project team. Live uploads are stored in the company’s Firebase Storage bucket; sample demo images stay in this browser.</div>`;
+  case 6:return `<div class="technical-checklist"><label><input type="checkbox" data-technical-field="guidance" ${fields.guidance?'checked':''} ${locked?'disabled':''}> Customer received operation and safety guidance</label><label><input type="checkbox" data-technical-field="warrantyShared" ${fields.warrantyShared?'checked':''} ${locked?'disabled':''}> Warranty and service contact shared</label><label><input type="checkbox" data-technical-field="installationAcknowledged" ${fields.installationAcknowledged?'checked':''} ${locked?'disabled':''}> Customer acknowledged the physical installation</label></div><div class="form-grid">${technicalField('Customer / representative','customerName',fields.customerName||'','text','required')}${technicalField('Acknowledgement date','acknowledgementDate',fields.acknowledgementDate||today(),'date','required')}</div><label class="form-field">Customer signature <canvas class="technical-signature" id="technical-signature" width="700" height="140" aria-label="Customer signature canvas"></canvas></label><div class="head-actions"><button class="btn subtle" type="button" data-technical-clear-signature ${locked?'disabled':''}>Clear signature</button><span class="muted-small">${record.signatureData?'Signature captured':'Sign above using touch or pointer'}</span></div><div class="info-note">Installation acknowledgement does not constitute DISCOM commissioning, meter approval, or regulatory acceptance.</div>`;
+  case 7:{
+   const errors=validateTechnicalStep(7,record,{expectedPanels:technicalPanelCount(project),includeBattery:technicalBatteryRequired(project)});
+   const review=record.status==='AWAITING_REVIEW'&&['business_owner','admin','sales_manager','project_manager','super_admin'].includes(currentUser?.role);
+   return `<h3>Submission readiness</h3>${TECHNICAL_STEPS.slice(0,7).map((item,index)=>`<div class="technical-list-row"><span>${index+1}. ${esc(item.title)}</span><span class="${record.completedSteps.includes(index)?'technical-good':'technical-pending'}">${record.completedSteps.includes(index)?'Complete':'Pending'}</span><button class="cell-action" type="button" data-technical-step="${index}">Review</button></div>`).join('')}<div class="info-note">Project, equipment register, quality checks, test readings, photographs, customer acknowledgement and change history are included in the review record.</div><label class="technical-check"><input type="checkbox" data-technical-field="accuracyDeclaration" ${fields.accuracyDeclaration?'checked':''} ${locked?'disabled':''}> I confirm these records are accurate and ready for supervisor review.</label>${errors.length?`<div class="info-note warning-note"><strong>Not ready:</strong> ${errors.length} outstanding requirement${errors.length===1?'':'s'} remain. Review each section before submitting.</div>`:'<div class="info-note">All required sections are complete and ready to submit.</div>'}${review?`<section class="technical-review"><h3>Supervisor review</h3><div class="info-note">${record.changeRequest?`Changes requested: ${esc(record.changeRequest)}`:'Submitted for technical approval.'}</div><div class="head-actions"><button class="btn primary" type="button" data-technical-review="APPROVE">Approve technical record</button><button class="btn subtle" type="button" data-technical-review="REQUEST_CHANGES">Request changes</button></div></section>`:''}`;
+  }
+  default:return '';
+ }
+}
+function renderTechnicalInstallation(){
+ const project=technicalProject();
+ if(!project)return renderTechnicalHome();
+ if(!visible([project]).length)return '<div class="panel pad"><h2>Project unavailable</h2><p>You do not have access to this project.</p><button class="btn subtle" type="button" data-technical-back>Back to project queue</button></div>';
+ if(!technicalDraft||technicalDraft.projectId!==project.id)technicalDraft=createTechnicalInstallation(project,(db.technicalInstallations||[]).find(item=>item.projectId===project.id),{tenantId:tenantId(),actorId:uid()});
+ const lead=leadOf(project.leadId),status=technicalDraft.status,locked=technicalRecordLocked(),steps=TECHNICAL_STEPS.map((item,index)=>`<button class="technical-step ${index===technicalStep?'active':''} ${technicalDraft.completedSteps.includes(index)?'complete':''}" type="button" data-technical-step="${index}"><span>${technicalDraft.completedSteps.includes(index)?'✓':String(index+1).padStart(2,'0')}</span>${esc(item.title)}</button>`).join('');
+ if(technicalStep===6)requestAnimationFrame(initializeTechnicalSignature);
+ const livePhotoLoads=Object.values(technicalDraft.photos||{}).filter(photo=>photo?.storagePath&&!window.__technicalPhotoUrls?.[photo.storagePath]);
+ if(livePhotoLoads.length&&!isDemo)loadTechnicalPhotoPreviews(livePhotoLoads);
+ return `<div class="technical-project-summary"><div><small>PROJECT / CUSTOMER</small><strong>${esc(projectReference(project))} · ${esc(lead?.customerName||'Customer')}</strong><span>${esc([lead?.city,lead?.phone].filter(Boolean).join(' · ')||'')}</span></div><div><small>SYSTEM</small><strong>${fmtKw(project.capacityKw)} · ${esc(quoteTypeForProject(project))}</strong><span>${esc(personOf(project.assignedTo))} · Target ${dateLabel(project.targetDate)}</span></div><div><small>TECHNICAL STATUS</small>${tag(status.replaceAll('_',' '))}<span>Draft v${technicalDraft.version} · Last updated ${technicalDraft.updatedAt?dateLabel(technicalDraft.updatedAt.slice(0,10)):'Not saved'}</span></div></div><div class="technical-workspace"><nav class="technical-step-nav" aria-label="Installation sections">${steps}</nav><section class="technical-step-panel"><div class="technical-step-heading"><div><small>SECTION ${String(technicalStep+1).padStart(2,'0')} OF ${TECHNICAL_STEPS.length}</small><h2>${esc(TECHNICAL_STEPS[technicalStep].title)}</h2><p>${esc(TECHNICAL_STEPS[technicalStep].description)}</p></div><span class="muted-small">${technicalDraft.completedSteps.length} of 8 complete</span></div>${renderTechnicalStep(project,technicalDraft)}<div class="technical-validation" id="technical-validation" role="status"></div><div class="technical-footer"><button class="btn subtle" type="button" data-technical-back-step ${technicalStep===0?'disabled':''}>← Back</button><button class="btn subtle" type="button" data-technical-save ${locked?'disabled':''}>Save draft</button>${technicalStep===7?`<button class="btn primary" type="button" data-technical-submit ${locked?'disabled':''}>Submit for approval</button>`:`<button class="btn primary" type="button" data-technical-next ${locked?'disabled':''}>Save & next →</button>`}</div><p class="technical-save-status">${isDemo?'Demo records are stored in this browser.':`Tenant-scoped records · ${esc(companyName())}`}</p></section></div>${status==='APPROVED'?'<div class="info-note">This technical record is approved and read-only.</div>':status==='AWAITING_REVIEW'?'<div class="info-note">Submitted for supervisor review. This record is read-only until a decision is recorded.</div>':''}<button class="btn subtle" type="button" data-technical-back>← Return to project queue</button>`;
+}
+function initializeTechnicalSignature(){
+ const canvas=$('#technical-signature');if(!canvas)return;
+ const context=canvas.getContext('2d');if(!context)return;
+ context.strokeStyle='#143b4a';context.lineWidth=2;context.lineCap='round';
+ const signature=technicalDraft?.signatureData;
+ const drawSignature=imageSource=>{if(imageSource){const image=new Image();image.onload=()=>context.drawImage(image,0,0,canvas.width,canvas.height);image.src=imageSource}};
+ const imageSource=signature?.demoData||signature?.pendingData||window.__technicalPhotoUrls?.[signature?.storagePath]||'';
+ if(imageSource)drawSignature(imageSource);
+ else if(signature?.storagePath&&!isDemo)fb.storageApi.getDownloadURL(fb.storageApi.ref(fb.storage,signature.storagePath)).then(url=>{window.__technicalPhotoUrls=window.__technicalPhotoUrls||{};window.__technicalPhotoUrls[signature.storagePath]=url;drawSignature(url)}).catch(error=>console.warn('Unable to load private signature preview',error));
+ if(technicalRecordLocked())return;
+ let drawing=false;
+ const point=event=>{const rect=canvas.getBoundingClientRect();return [(event.clientX-rect.left)*canvas.width/rect.width,(event.clientY-rect.top)*canvas.height/rect.height]};
+ canvas.onpointerdown=event=>{drawing=true;canvas.setPointerCapture(event.pointerId);context.beginPath();context.moveTo(...point(event))};
+ canvas.onpointermove=event=>{if(!drawing)return;context.lineTo(...point(event));context.stroke()};
+ canvas.onpointerup=()=>{if(!drawing)return;drawing=false;technicalDraft.signatureData={pendingData:canvas.toDataURL('image/png')};technicalDraft.completedSteps=technicalDraft.completedSteps.filter(index=>index!==6)}
+}
+function quoteTypeForProject(project){
+ const quote=(db.quotations||[]).find(item=>item.id===project.quotationId);
+ return quote?.systemType||'Solar installation'
+}
+function renderInstallations(){let rows=matching(visible(db.installations),p=>[leadOf(p.leadId)?.customerName,projectReference(p),p.installer,p.status].join(' '));return `<div class="stat-grid">${displayCard('Total projects',String(rows.length),'Confirmed installations','▧','blue')}${displayCard('Capacity booked',fmtKw(rows.reduce((s,p)=>s+num(p.capacityKw),0)),'Combined solar capacity','☀','green')}${displayCard('Commissioned',String(rows.filter(p=>p.status==='Handover').length),'Ready or delivered','✓','violet')}${displayCard('In progress',String(rows.filter(p=>p.status!=='Handover').length),'Active installation jobs','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Project delivery tracker</div><div class="panel-subtitle">Ten milestones from material procurement to customer handover. Open the technical installation record for field execution, tests and handover evidence.</div></div>${filterBar('Search projects...',INSTALLSTATUS,'All phases')}</div>${table(['Project','Capacity','EPC / Installer','Target date','Progress','Stage','Technical','Action'],rows.map(p=>{const lead=leadOf(p.leadId),technical=(db.technicalInstallations||[]).find(item=>item.projectId===p.id);return `<tr><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(projectReference(p))} · ${esc(lead?.city||'')}</small><small>${phoneLink(lead?.phone)}</small></td><td>${fmtKw(p.capacityKw)}</td><td>${esc(p.installer||'Not assigned')}</td><td>${dateLabel(p.targetDate)}</td><td><span class="progress-track"><i style="width:${progress(p)}%"></i></span>${progress(p)}%</td><td>${tag(p.status)}</td><td>${technical?tag(technical.status.replaceAll('_',' ')):'Not started'}</td><td><button class="cell-action" data-act="edit-installation" data-id="${esc(p.id)}">Update</button><button class="cell-action" data-technical-open="${esc(p.id)}">Technical installation</button><button class="cell-action" data-act="documentation-installation" data-id="${esc(p.id)}">Documentation</button></td></tr>`}).join(''))}</div>`}
+const renderTechnicalProjectList=renderInstallations;
+renderInstallations=function(){
+ if(technicalProjectId)return renderTechnicalInstallation();
+ const markup=renderTechnicalProjectList();
+ return canManageTeam('project')?markup.replace(/(<button class="cell-action" data-technical-open="([^"]+)">Technical installation<\/button>)/g,'$1<button class="cell-action" data-technical-assign="$2">Assign technician</button>'):markup
+};
+async function assignTechnicalProject(projectId,technicianId){
+ if(!canManageTeam('project'))throw Error('Only a project manager or Business Owner can assign technicians.');
+ const project=technicalProject(projectId),technician=db.users.find(user=>user.id===technicianId&&user.active&&canonicalRole(user.role)==='project_executive');
+ if(!project||!technician)throw Error('Choose an active project technician.');
+ const record=(db.technicalInstallations||[]).find(item=>item.projectId===project.id);
+ if(['APPROVED','AWAITING_REVIEW'].includes(record?.status))throw Error('Submitted or approved installation records cannot be reassigned.');
+ const updatedAt=stamp();
+ if(isDemo){
+  Object.assign(project,{assignedTo:technician.id,updatedAt});
+  if(record){const index=db.technicalInstallations.indexOf(record);db.technicalInstallations[index]={...record,assignedTo:technician.id,version:Number(record.version||0)+1,updatedAt,auditTrail:[...(record.auditTrail||[]),{action:'TECHNICIAN_REASSIGNED',actorId:uid(),actorName:currentUser.name||'Manager',at:updatedAt,assignedTo:technician.id}]}}
+  saveDemo()
+ }else{
+  const {doc,runTransaction}=fb.api,projectRef=doc(fb.store,'installations',project.id),technicalRef=doc(fb.store,'technicalInstallations',project.id);
+  await runTransaction(fb.store,async transaction=>{
+   const [projectSnapshot,technicalSnapshot]=await Promise.all([transaction.get(projectRef),transaction.get(technicalRef)]);
+   if(!projectSnapshot.exists()||projectSnapshot.data().tenantId!==tenantId())throw Error('Project not found in this workspace.');
+   if(technicalSnapshot.exists()){
+    const saved=technicalSnapshot.data();if(saved.status==='APPROVED')throw Error('Approved installation records cannot be reassigned.');
+    transaction.update(technicalRef,{assignedTo:technician.id,version:Number(saved.version||0)+1,updatedAt,auditTrail:[...(saved.auditTrail||[]),{action:'TECHNICIAN_REASSIGNED',actorId:uid(),actorName:currentUser.name||'Manager',at:updatedAt,assignedTo:technician.id}]})
+   }
+   transaction.update(projectRef,{assignedTo:technician.id,updatedAt})
+  });
+  project.assignedTo=technician.id;project.updatedAt=updatedAt;
+  if(record){record.assignedTo=technician.id;record.version=Number(record.version||0)+1;record.updatedAt=updatedAt;record.auditTrail=[...(record.auditTrail||[]),{action:'TECHNICIAN_REASSIGNED',actorId:uid(),actorName:currentUser.name||'Manager',at:updatedAt,assignedTo:technician.id}]}
+ }
+ await createHistory({recordType:'project',recordId:project.id,leadId:project.leadId,assignedTo:technician.id,event:'Technician assigned',comment:`Assigned to ${technician.name}.`});
+}
+function openTechnicalAssignment(project){
+ if(!canManageTeam('project')){toast('Only a project manager or Business Owner can assign technicians.',true);return}
+ const technicians=db.users.filter(user=>user.active&&canonicalRole(user.role)==='project_executive').map(user=>({id:user.id,name:user.name}));
+ if(!technicians.length){toast('Add an active Project Executive before assigning installation work.',true);goPage('projectTeam');return}
+ openModal('Assign project technician','Assignments control who can edit field records and access private installation photos.',select('assignedTo','Project technician',technicians,project.assignedTo||''),async values=>{
+  if(values.assignedTo===project.assignedTo)return;
+  await assignTechnicalProject(project.id,values.assignedTo);toast('Project technician assigned.');await refresh()
+ })
+}
+function technicalUserCanEdit(project){
+ return Boolean(project&&visible([project]).length&&(elevated()||project.assignedTo===uid()))
+}
+function technicalValidationOptions(project){
+ return {expectedPanels:technicalPanelCount(project),includeBattery:technicalBatteryRequired(project)}
+}
+async function saveTechnicalRecord(){
+ const project=technicalProject();
+ if(!technicalUserCanEdit(project))throw Error('You no longer have permission to update this project.');
+ if(['APPROVED','AWAITING_REVIEW'].includes(technicalDraft.status))throw Error('Submitted or approved installation records are read-only.');
+ const previous=(db.technicalInstallations||[]).find(item=>item.projectId===project.id),expectedVersion=Number(technicalDraft.version||0);
+ if(Number(previous?.version||0)!==expectedVersion)throw Error('This installation draft changed in another session. Refresh the project before saving.');
+ if(technicalDraft.signatureData?.pendingData){
+  const blob=await fetch(technicalDraft.signatureData.pendingData).then(response=>response.blob());
+  technicalDraft.signatureData={...await uploadTechnicalAsset(blob,'customer-signature'),mimeType:'image/png'}
+ }
+ const now=stamp(),record={...technicalDraft,tenantId:tenantId(),assignedTo:project.assignedTo||'',leadId:project.leadId,projectId:project.id,id:project.id,updatedAt:now,version:expectedVersion+1,auditTrail:[...(technicalDraft.auditTrail||[]),{action:'DRAFT_SAVED',actorId:uid(),actorName:currentUser.name||'Team member',at:now,step:technicalStep}]};
+ if(!record.createdAt){record.createdAt=now;record.createdBy=uid()}
+ if(isDemo){
+  if(previous){const index=db.technicalInstallations.findIndex(item=>item.projectId===project.id);db.technicalInstallations[index]=record}
+  else db.technicalInstallations.unshift(record);
+  saveDemo()
+ }else{
+  const {doc,runTransaction}=fb.api,recordRef=doc(fb.store,'technicalInstallations',project.id),projectRef=doc(fb.store,'installations',project.id);
+  await runTransaction(fb.store,async transaction=>{
+   const [recordSnapshot,projectSnapshot]=await Promise.all([transaction.get(recordRef),transaction.get(projectRef)]);
+   if(!projectSnapshot.exists())throw Error('Project no longer exists.');
+   const projectData=projectSnapshot.data();
+   if(projectData.tenantId!==tenantId()||projectData.assignedTo!==record.assignedTo)throw Error('The project tenant or technician assignment changed. Refresh and retry.');
+   const storedVersion=recordSnapshot.exists()?Number(recordSnapshot.data().version||0):0;
+   if(storedVersion!==expectedVersion)throw Error('This installation draft changed in another session. Refresh the project before saving.');
+   transaction.set(recordRef,record)
+  });
+  const index=(db.technicalInstallations||[]).findIndex(item=>item.projectId===project.id);
+  if(index>=0)db.technicalInstallations[index]=record;else db.technicalInstallations.unshift(record)
+ }
+ technicalDraft=record;
+ return record
+}
+function technicalPhotoBlob(file){
+ if(!file||!/^image\/(jpeg|png|webp)$/.test(file.type))return Promise.reject(new Error('Choose a JPEG, PNG or WebP image.'));
+ if(file.size>8*1024*1024)return Promise.reject(new Error('Images must be 8 MB or smaller.'));
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onerror=()=>reject(new Error('Unable to read the selected image.'));
+  reader.onload=()=>{
+   const image=new Image();
+   image.onerror=()=>reject(new Error('The selected file is not a readable image.'));
+   image.onload=()=>{
+    const scale=Math.min(1,1600/Math.max(image.width,image.height)),canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    const context=canvas.getContext('2d');if(!context){reject(new Error('Image processing is unavailable in this browser.'));return}
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Unable to prepare the image for upload.')),'image/jpeg',0.82)
+   };
+   image.src=String(reader.result)
+  };
+  reader.readAsDataURL(file)
+ })
+}
+function technicalBlobDataUrl(blob){
+ return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('Unable to prepare the demo evidence.'));reader.readAsDataURL(blob)})
+}
+async function uploadTechnicalAsset(blob,category){
+ const extension=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp'})[blob.type];
+ if(!extension)throw Error('Unsupported image type for technical evidence.');
+ if(isDemo)return {demoData:await technicalBlobDataUrl(blob),fileName:`${category}.${extension}`,uploadedAt:stamp(),uploadedBy:uid()};
+ if(!fb.storage||!fb.storageApi)throw Error('Secure file storage is not available. Contact your workspace administrator.');
+ const suffix=window.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`,path=`tenants/${tenantId()}/installations/${technicalProjectId}/technical/${category}-${suffix}.${extension}`;
+ const storageRef=fb.storageApi.ref(fb.storage,path);
+ await fb.storageApi.uploadBytes(storageRef,blob,{contentType:blob.type,customMetadata:{tenantId:tenantId(),projectId:technicalProjectId,uploadedBy:uid(),category}});
+ return {storagePath:path,fileName:`${category}.${extension}`,uploadedAt:stamp(),uploadedBy:uid()}
+}
+async function loadTechnicalPhotoPreviews(photos){
+ window.__technicalPhotoUrls=window.__technicalPhotoUrls||{};
+ for(const photo of photos){
+  if(!photo?.storagePath||window.__technicalPhotoUrls[photo.storagePath])continue;
+  try{
+   const url=await fb.storageApi.getDownloadURL(fb.storageApi.ref(fb.storage,photo.storagePath));
+   window.__technicalPhotoUrls[photo.storagePath]=url;
+   const index=Object.entries(technicalDraft?.photos||{}).find(([,item])=>item.storagePath===photo.storagePath)?.[0],image=$(`[data-technical-photo-preview="${index}"]`);
+   if(image)image.src=url
+  }catch(error){console.warn('Unable to load private installation photo preview',error)}
+ }
+}
+function stopTechnicalCamera(){
+ if(technicalCameraTimer){clearInterval(technicalCameraTimer);technicalCameraTimer=null}
+ if(technicalCameraStream){technicalCameraStream.getTracks().forEach(track=>track.stop());technicalCameraStream=null}
+}
+async function startTechnicalCamera(){
+ if(technicalRecordLocked()){toast('Submitted installation records are read-only.',true);return}
+ stopTechnicalCamera();
+ if(!navigator.mediaDevices?.getUserMedia||!('BarcodeDetector'in window)){toast('QR camera scanning is not supported in this browser. Enter the module serial manually.',true);return}
+ try{
+  const video=$('#technical-camera');if(!video)throw Error('The scanner is no longer open.');
+  technicalCameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+  video.srcObject=technicalCameraStream;await video.play();
+  const detector=new BarcodeDetector({formats:['qr_code']});
+  technicalCameraTimer=setInterval(async()=>{
+   if(!video.isConnected||video.readyState<2)return;
+   try{const [result]=await detector.detect(video);if(result?.rawValue){const input=$('[data-technical-field="panelSerialInput"]');if(input){input.value=result.rawValue.trim();stopTechnicalCamera();input.focus();toast('QR code detected. Confirm and add the serial.')}}}catch(error){console.warn('Unable to read a module QR code',error)}
+  },800)
+ }catch(error){stopTechnicalCamera();toast(error.message||'Unable to open the camera. Enter the module serial manually.',true)}
+}
+function setTechnicalField(control){
+ if(!technicalDraft||technicalDraft.status==='APPROVED'||technicalDraft.status==='AWAITING_REVIEW')return;
+ const key=control.dataset.technicalField,value=control.type==='checkbox'?control.checked:control.value;
+ if(key.startsWith('equipment:'))technicalDraft.equipmentChecks[key.slice(10)]=value;
+ else if(key.startsWith('quality:'))technicalDraft.qualityChecks[key.slice(8)]=value;
+ else technicalDraft.fields[key]=value;
+ if(technicalStep<7)technicalDraft.completedSteps=technicalDraft.completedSteps.filter(index=>index!==technicalStep);
+ if(technicalDraft.status==='CHANGES_REQUESTED')technicalDraft.status='DRAFT';
+}
+function displayTechnicalErrors(errors){
+ const message=$('#technical-validation');if(!message)return;
+ message.className=errors.length?'technical-validation error-text':'technical-validation';
+ message.textContent=errors.join(' ')
+}
+function syncTechnicalStepFields(){
+ document.querySelectorAll('#page-content [data-technical-field]:not([readonly]):not(:disabled)').forEach(setTechnicalField)
+}
+async function addTechnicalPanel(){
+ if(technicalRecordLocked())throw Error('Submitted installation records are read-only.');
+ const input=$('[data-technical-field="panelSerialInput"]'),serial=String(input?.value||'').trim().toUpperCase(),project=technicalProject(),serials=technicalDraft.panelSerials;
+ if(!serial){toast('Enter or scan a module serial number.',true);return}
+ if(serials.some(value=>String(value).trim().toUpperCase()===serial)){toast('This module serial is already registered on the project.',true);return}
+ const expected=technicalPanelCount(project);if(expected&&serials.length>=expected){toast('The registered module quantity already matches the approved BOM.',true);return}
+ if(!isDemo){
+  const duplicate=(db.technicalInstallations||[]).some(record=>record.projectId!==project.id&&record.tenantId===tenantId()&&(record.panelSerials||[]).some(value=>String(value).trim().toUpperCase()===serial));
+  if(duplicate)throw Error('This module serial is already registered to another project in this workspace.');
+ }
+ technicalDraft.panelSerials=[...serials,serial];technicalDraft.completedSteps=technicalDraft.completedSteps.filter(index=>index!==1);
+ if(input)input.value='';
+ render()
+}
+function technicalAdvance(){
+ syncTechnicalStepFields();
+ const project=technicalProject(),errors=validateTechnicalStep(technicalStep,technicalDraft,technicalValidationOptions(project));
+ if(errors.length){displayTechnicalErrors(errors);return}
+ if(technicalStep<7&&!technicalDraft.completedSteps.includes(technicalStep))technicalDraft.completedSteps=[...technicalDraft.completedSteps,technicalStep];
+ stopTechnicalCamera();
+ saveTechnicalRecord().then(()=>{
+  if(technicalStep<7){technicalStep++;render()}
+  else toast('Draft saved. Review the submission readiness before sending for approval.')
+ }).catch(error=>toast(error.message||'Unable to save the installation draft.',true))
+}
+async function submitTechnicalRecord(){
+ const project=technicalProject();
+ try{
+  syncTechnicalStepFields();
+  if(!technicalUserCanEdit(project))throw Error('You no longer have permission to submit this project.');
+  const submitted=submitTechnicalInstallation(technicalDraft,uid(),currentUser.name||'Team member',stamp(),technicalValidationOptions(project));
+  const previousStatus=technicalDraft.status;technicalDraft=submitted;
+  if(isDemo){
+   technicalDraft={...technicalDraft,tenantId:tenantId(),assignedTo:project.assignedTo||'',version:Number(technicalDraft.version||0)+1,updatedAt:stamp()};
+   const index=db.technicalInstallations.findIndex(item=>item.projectId===project.id);
+   if(index>=0)db.technicalInstallations[index]=technicalDraft;else db.technicalInstallations.unshift(technicalDraft);
+   saveDemo()
+  }else{
+   const {doc,runTransaction}=fb.api,recordRef=doc(fb.store,'technicalInstallations',project.id),projectRef=doc(fb.store,'installations',project.id),expectedVersion=Number(technicalDraft.version||0);
+   const submittedRecord={...technicalDraft,tenantId:tenantId(),assignedTo:project.assignedTo||'',version:expectedVersion+1,updatedAt:stamp()};
+   await runTransaction(fb.store,async transaction=>{
+    const [recordSnapshot,projectSnapshot]=await Promise.all([transaction.get(recordRef),transaction.get(projectRef)]);
+    if(!recordSnapshot.exists()||Number(recordSnapshot.data().version||0)!==expectedVersion)throw Error('This installation record changed in another session. Refresh before submitting.');
+    if(!projectSnapshot.exists()||projectSnapshot.data().tenantId!==tenantId()||projectSnapshot.data().assignedTo!==submittedRecord.assignedTo)throw Error('Project assignment changed. Refresh before submitting.');
+    transaction.set(recordRef,submittedRecord)
+   });
+   technicalDraft=submittedRecord;
+   const index=(db.technicalInstallations||[]).findIndex(item=>item.projectId===project.id);
+   if(index>=0)db.technicalInstallations[index]=submittedRecord;else db.technicalInstallations.unshift(submittedRecord)
+  }
+  await createHistory({recordType:'project',recordId:project.id,leadId:project.leadId,assignedTo:project.assignedTo,event:previousStatus==='CHANGES_REQUESTED'?'Technical installation resubmitted':'Technical installation submitted',comment:'Submitted for supervisor technical approval.'});
+  technicalDraft=db.technicalInstallations.find(item=>item.projectId===project.id)||technicalDraft;
+  stopTechnicalCamera();toast('Technical installation submitted for supervisor review.');render()
+ }catch(error){displayTechnicalErrors([error.message||'Unable to submit the technical installation.'])}
+}
+function openTechnicalReview(){
+ if(!technicalDraft||technicalDraft.status!=='AWAITING_REVIEW'||!elevated()||!technicalUserCanEdit(technicalProject())){toast('Only an authorized manager can review a submitted installation.',true);return}
+ openModal('Review technical installation','Approval records the technical sign-off against the project. Request changes with a clear corrective action.',`${select('decision','Review decision',[{id:'APPROVE',name:'Approve technical installation'},{id:'REQUEST_CHANGES',name:'Request corrective changes'}],'APPROVE')}${textarea('reason','Review notes / required changes','')}`,async values=>{
+  const project=technicalProject(),decision={action:values.decision,reason:values.reason},reviewed=reviewTechnicalInstallation(technicalDraft,decision,{id:uid(),name:currentUser.name||'Manager',role:currentUser.role},stamp());
+  const expectedVersion=Number(technicalDraft.version||0),record={...reviewed,tenantId:tenantId(),assignedTo:project.assignedTo||'',version:expectedVersion+1,updatedAt:stamp()};
+  if(isDemo){const index=db.technicalInstallations.findIndex(item=>item.projectId===project.id);if(index<0||Number(db.technicalInstallations[index].version||0)!==expectedVersion)throw Error('This installation record changed. Refresh and review again.');db.technicalInstallations[index]=record;saveDemo()}
+  else{
+   const {doc,runTransaction}=fb.api,recordRef=doc(fb.store,'technicalInstallations',project.id),projectRef=doc(fb.store,'installations',project.id);
+   await runTransaction(fb.store,async transaction=>{
+    const [snapshot,projectSnapshot]=await Promise.all([transaction.get(recordRef),transaction.get(projectRef)]);
+    if(!snapshot.exists()||Number(snapshot.data().version||0)!==expectedVersion)throw Error('This installation record changed. Refresh and review again.');
+    if(!projectSnapshot.exists()||projectSnapshot.data().tenantId!==tenantId()||projectSnapshot.data().assignedTo!==record.assignedTo)throw Error('Project assignment changed. Refresh before reviewing.');
+    transaction.set(recordRef,record)
+   })
+  }
+  const index=(db.technicalInstallations||[]).findIndex(item=>item.projectId===project.id);if(index>=0)db.technicalInstallations[index]=record;
+  if(record.status==='APPROVED'){
+   await writeRecord('installations',{technicalSignoff:{approved:true,evidence:`Technical installation ${project.id}, version ${record.version}`,approvedBy:uid(),approvedAt:record.approvedAt},updatedAt:stamp()},project.id)
+  }
+  await createHistory({recordType:'project',recordId:project.id,leadId:project.leadId,assignedTo:project.assignedTo,event:record.status==='APPROVED'?'Technical installation approved':'Technical changes requested',comment:record.changeRequest||'Technical review complete.'});
+  technicalDraft=record;closeModal();toast(record.status==='APPROVED'?'Technical installation approved.':'Corrective changes requested.');render()
+ })
+}
 function invoicePaid(invoice){return (db.payments||[]).filter(payment=>payment.invoiceId===invoice.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),0)}
 function nextPaymentAmountForEdit(payment){
  const milestone=(db.paymentMilestones||[]).find(item=>item.id===payment.milestoneId);
@@ -2350,7 +2722,7 @@ function openGlobalSearchResult(type,id){
  if(!target||!record){toast('Record not found',true);return}
  closeGlobalSearch();$('#global-search-input').value='';goPage(target.page);target.kind?target.open(target.kind,record):target.open(record)
 }
-function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(['quotations','quotationConfig'].includes(p)?'Quotation features are no longer available.':p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();currentPage=p;persistCurrentPage();searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');if(p==='documentationTasks'&&(isDemo||elevated()))syncDocumentationTaskRecords().then(render).catch(error=>{toast(error.message||'Unable to synchronize documentation tasks.',true);render()});render();window.scrollTo({top:0,behavior:'smooth'})}
+function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(['quotations','quotationConfig'].includes(p)?'Quotation features are no longer available.':p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();if(p!=='technicalInstallation'){technicalProjectId='';technicalDraft=null;stopTechnicalCamera()}currentPage=p==='technicalInstallation'?'installations':p;persistCurrentPage();searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');if(p==='documentationTasks'&&(isDemo||elevated()))syncDocumentationTaskRecords().then(render).catch(error=>{toast(error.message||'Unable to synchronize documentation tasks.',true);render()});render();window.scrollTo({top:0,behavior:'smooth'})}
 function input(name,label,val='',type='text',required=false,extra=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${required?'required':''} ${extra}></label>`}
 function select(name,label,options,current,required=true){return `<label>${label}<select name="${name}" ${required?'required':''}>${options.map(x=>{let val=typeof x==='string'?x:x.id;let txt=typeof x==='string'?x:x.name;return `<option value="${esc(val)}" ${String(val)===String(current)?'selected':''}>${esc(txt)}</option>`}).join('')}</select></label>`}
 function textarea(name,label,val=''){return `<label class="full">${label}<textarea name="${name}">${esc(val)}</textarea></label>`}
@@ -2506,7 +2878,6 @@ async function ensureProjectForAcceptedQuotation(quote,order){
  const payments=associateUnlinkedBookingAdvances(db.payments||[],db.salesOrders||[],quote.leadId,order).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));
  if(!bookingAdvanceVerified(payments,quote.leadId,order,quote))return null;
  const existing=(db.installations||[]).find(project=>project.orderId===order.id||project.quotationId===quote.id);
- const projectId=existing?.id||`PROJECT-${order.id}`;
  const project=existing||{
   leadId:quote.leadId,quotationId:quote.id,orderId:order.id,assignedTo:quote.assignedTo||lead.assignedTo||uid(),
   capacityKw:num(quote.capacityKw||lead.capacityKw),installer:'',targetDate:isoOffset(21),status:INSTALLSTATUS[0],
@@ -2517,19 +2888,10 @@ async function ensureProjectForAcceptedQuotation(quote,order){
  };
  let created=false;
  if(!existing){
-  if(isDemo){
-   db.installations.unshift({id:projectId,...project});saveDemo();created=true
-  }else{
-   const {doc,runTransaction}=fb.api,projectRef=doc(fb.store,'installations',projectId);
-   created=await runTransaction(fb.store,async transaction=>{
-    const snapshot=await transaction.get(projectRef);
-    if(snapshot.exists())return false;
-    transaction.set(projectRef,project);return true
-   });
-   const saved=db.installations.find(item=>item.id===projectId);
-   if(!saved)db.installations.unshift({id:projectId,...project})
-  }
+  await createProjectRecord(project);created=true
  }
+ const projectId=existing?.id||db.installations.find(item=>item.orderId===order.id||item.quotationId===quote.id)?.id;
+ if(!projectId)throw Error('Unable to resolve the sequential project number.');
  const savedProject=db.installations.find(item=>item.id===projectId)||{...project,id:projectId};
  if(created)await createHistory({recordType:'project',recordId:projectId,leadId:quote.leadId,assignedTo:savedProject.assignedTo,event:'Project created after booking advance verification'});
  const currentOrder=db.salesOrders.find(item=>item.id===order.id);
@@ -3291,14 +3653,13 @@ function openInstallation(existing){
  const legacyStage={'Planning':0,'Material Ordered':0,'Structure':1,'Panels':2,'Wiring':3,'Testing':4,'Commissioned':8,'Handover':10},legacyIndex=legacyStage[p.status]??INSTALLSTATUS.indexOf(p.status);
  const milestones=INSTALLSTATUS.map((name,index)=>p.milestones?.find(item=>item.name===name)||{name,status:index<legacyIndex?'Completed':index===legacyIndex?'In Progress':'Pending'});
  const checklist=milestones.map((item,index)=>select(`milestone_${index}`,item.name,['Pending','In Progress','Completed'],item.status)).join('');
- openModal(existing?'Update project':'Start installation','Eleven-step execution checklist from procurement through handover',`${existing?`<div class="full"><strong>${esc(leadOf(p.leadId)?.customerName||'')}</strong></div>`:formLead('',true)}${input('capacityKw','Capacity (kWp)',p.capacityKw||'','number',true,'min="0.1" step="0.1"')}${input('installer','EPC contractor / installer',p.installer||'')}${input('targetDate','Planned completion',p.targetDate||isoOffset(21),'date')}${checklist}${select('technicalApproved','Technical sign-off',['No','Yes'],p.technicalSignoff?.approved?'Yes':'No')}${input('technicalEvidence','Technical acceptance evidence (URL or document reference)',p.technicalSignoff?.evidence||'')}${textarea('notes','Site / execution notes',p.notes||'')}`,async x=>{
+ openModal(existing?'Update project':'Start installation','Eleven-step execution checklist from material procurement through handover. Technical sign-off is recorded separately after supervisor review.',`${existing?`<div class="full"><strong>${esc(leadOf(p.leadId)?.customerName||'')}</strong></div>`:formLead('',true)}${input('capacityKw','Capacity (kWp)',p.capacityKw||'','number',true,'min="0.1" step="0.1"')}${input('installer','EPC contractor / installer',p.installer||'')}${input('targetDate','Planned completion',p.targetDate||isoOffset(21),'date')}${checklist}${textarea('notes','Site / execution notes',p.notes||'')}`,async x=>{
   const leadId=existing?.leadId||x.leadId,lead=leadOf(leadId),steps=INSTALLSTATUS.map((name,index)=>({name,status:x[`milestone_${index}`]})),next=steps.find(item=>item.status!=='Completed');
   const nextIndex=steps.findIndex(item=>item.status!=='Completed');
   const previousIndex=existing?.milestones?.length?existing.milestones.findIndex(item=>item.status!=='Completed'):legacyIndex;
   const advancing=nextIndex>(previousIndex<0?-1:previousIndex);
   const gate=executionGateForLead(leadId);if(!isDemo&&advancing&&!gate.allowed)throw Error(`Execution release requires 80% cumulative verified collection. Current verified collection is ${gate.percent.toFixed(1)}%.`);
-  const technical={approved:x.technicalApproved==='Yes',evidence:x.technicalEvidence||'',approvedBy:x.technicalApproved==='Yes'?uid():existing?.technicalSignoff?.approvedBy||'',approvedAt:x.technicalApproved==='Yes'?stamp():existing?.technicalSignoff?.approvedAt||''};
-  const data={leadId,quotationId:existing?.quotationId||'',assignedTo:lead.assignedTo,orderId:existing?.orderId||db.salesOrders.find(order=>order.leadId===leadId)?.id||'',capacityKw:num(x.capacityKw),installer:x.installer,targetDate:x.targetDate,status:next?.name||'Handover',milestones:steps,technicalSignoff:technical,notes:x.notes,updatedAt:stamp()};
+  const data={leadId,quotationId:existing?.quotationId||'',assignedTo:existing?.assignedTo||lead.assignedTo,orderId:existing?.orderId||db.salesOrders.find(order=>order.leadId===leadId)?.id||'',capacityKw:num(x.capacityKw),installer:x.installer,targetDate:x.targetDate,status:next?.name||'Handover',milestones:steps,notes:x.notes,updatedAt:stamp()};
   if(!existing){data.createdBy=uid();data.createdAt=stamp()}
   if(!next){
    if(!technical.approved)throw Error('Technical sign-off is required before project completion.');
@@ -3831,6 +4192,55 @@ $('#demo-reset').onclick=()=>{if(!confirm('Reset demo data and discard your test
 window.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeGlobalSearch()}});
 $('#page-content').addEventListener('click',event=>{if(event.target.closest('[data-remove-quotation-logo]'))saveQuotationLogo('').catch(error=>toast(error.message||'Unable to remove the quotation logo.',true))});
 $('#page-content').addEventListener('change',async event=>{const packageInput=event.target.closest('[data-import-solar-packages]');if(packageInput){const file=packageInput.files?.[0];packageInput.value='';try{await importSolarPackagesCsv(file)}catch(error){toast(error.message||'Unable to import solar packages.',true)}return}const priceBookInput=event.target.closest('[data-import-pricebook]');if(priceBookInput){const file=priceBookInput.files?.[0];priceBookInput.value='';try{await importPriceBookCsv(file)}catch(error){toast(error.message||'Unable to import customer prices.',true)}return}const input=event.target.closest('[data-quotation-logo-file]');if(!input)return;const file=input.files?.[0];input.value='';try{await uploadQuotationLogo(file)}catch(error){toast(error.message||'Unable to save the quotation logo.',true)}});
+$('#page-content').addEventListener('click',async event=>{
+ const assign=event.target.closest('[data-technical-assign]');
+ if(assign){const project=technicalProject(assign.dataset.technicalAssign);if(project)openTechnicalAssignment(project);return}
+ const open=event.target.closest('[data-technical-open]');
+ if(open){
+  const project=technicalProject(open.dataset.technicalOpen);
+  if(!project||!technicalUserCanEdit(project)){toast('You do not have access to this project.',true);return}
+  technicalProjectId=project.id;technicalStep=0;technicalDraft=createTechnicalInstallation(project,(db.technicalInstallations||[]).find(item=>item.projectId===project.id),{tenantId:tenantId(),actorId:uid()});goPage('technicalInstallation');return
+ }
+ if(event.target.closest('[data-technical-back]')){technicalProjectId='';technicalDraft=null;stopTechnicalCamera();goPage('installations');return}
+ const stepButton=event.target.closest('[data-technical-step]');if(stepButton){technicalStep=Number(stepButton.dataset.technicalStep);stopTechnicalCamera();render();return}
+ if(event.target.closest('[data-technical-camera-start]')){await startTechnicalCamera();return}
+ if(event.target.closest('[data-technical-camera-stop]')){stopTechnicalCamera();return}
+ if(event.target.closest('[data-technical-add-panel]')){try{await addTechnicalPanel()}catch(error){toast(error.message||'Unable to register this module.',true)}return}
+ const removePanel=event.target.closest('[data-technical-remove-panel]');if(removePanel){if(technicalRecordLocked())return;technicalDraft.panelSerials.splice(Number(removePanel.dataset.technicalRemovePanel),1);technicalDraft.completedSteps=technicalDraft.completedSteps.filter(index=>index!==1);render();return}
+ if(event.target.closest('[data-technical-save]')){
+  const saveButton=event.target.closest('[data-technical-save]');saveButton.disabled=true;
+  try{await saveTechnicalRecord();toast('Installation draft saved.');render()}catch(error){toast(error.message||'Unable to save the installation draft.',true)}finally{if(saveButton.isConnected)saveButton.disabled=false}return
+ }
+ if(event.target.closest('[data-technical-next]')){technicalAdvance();return}
+ if(event.target.closest('[data-technical-back-step]')){if(technicalStep>0){technicalStep--;stopTechnicalCamera();render()}return}
+ if(event.target.closest('[data-technical-submit]')){await submitTechnicalRecord();return}
+ if(event.target.closest('[data-technical-review]')){openTechnicalReview();return}
+ if(event.target.closest('[data-technical-clear-signature]')){
+  if(technicalRecordLocked())return;
+  const canvas=$('#technical-signature');if(canvas)canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+  technicalDraft.signatureData='';technicalDraft.completedSteps=technicalDraft.completedSteps.filter(index=>index!==6);render();return
+ }
+});
+$('#page-content').addEventListener('input',event=>{
+ const control=event.target.closest('[data-technical-field]');
+ if(control&&control.type!=='checkbox')setTechnicalField(control)
+});
+$('#page-content').addEventListener('change',async event=>{
+ const control=event.target.closest('[data-technical-field]');
+ if(control){setTechnicalField(control);return}
+ const photoInput=event.target.closest('[data-technical-photo]');
+ if(!photoInput)return;
+ if(technicalRecordLocked()){toast('Submitted installation records are read-only.',true);return}
+ const file=photoInput.files?.[0],index=Number(photoInput.dataset.technicalPhoto);photoInput.value='';
+ if(!file)return;
+ try{
+  const blob=await technicalPhotoBlob(file),asset=await uploadTechnicalAsset(blob,`photo-${index+1}`);
+  technicalDraft.photos[index]={...asset,category:TECHNICAL_PHOTOS[index],mimeType:'image/jpeg'};
+  technicalDraft.completedSteps=technicalDraft.completedSteps.filter(step=>step!==5);
+  if(technicalDraft.status==='CHANGES_REQUESTED')technicalDraft.status='DRAFT';
+  await saveTechnicalRecord();render();toast('Installation photo attached securely.')
+ }catch(error){toast(error.message||'Unable to attach the installation photo.',true)}
+});
 const config=window.SOLARCRM_FIREBASE_CONFIG||{};
 function openLogin(){
  $('#public-site').classList.add('hidden');$('#login').classList.remove('hidden');$('#login-error').textContent='';

@@ -1,0 +1,41 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function profilePath() {
+      return /databases/(default)/documents/users/$(request.auth.uid);
+    }
+
+    function activeProfile() {
+      return request.auth != null
+        && firestore.exists(profilePath())
+        && firestore.get(profilePath()).data.active == true
+        && firestore.get(profilePath()).data.role != 'super_admin'
+        && firestore.get(profilePath()).data.tenantId is string;
+    }
+
+    function canAccessProject(tenantId, projectId) {
+      let projectPath = /databases/(default)/documents/installations/$(projectId);
+      let role = firestore.get(profilePath()).data.role;
+      return activeProfile()
+        && firestore.exists(projectPath)
+        && firestore.get(projectPath).data.tenantId == tenantId
+        && firestore.get(profilePath()).data.tenantId == tenantId
+        && (role in ['business_owner', 'admin', 'sales_manager', 'manager', 'project_manager']
+          || firestore.get(projectPath).data.assignedTo == request.auth.uid);
+    }
+
+    match /tenants/{tenantId}/installations/{projectId}/technical/{photoId} {
+      allow read: if canAccessProject(tenantId, projectId);
+      allow create: if canAccessProject(tenantId, projectId)
+        && request.resource.size <= 8388608
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.metadata.tenantId == tenantId
+        && request.resource.metadata.projectId == projectId
+        && request.resource.metadata.uploadedBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if canAccessProject(tenantId, projectId)
+        && resource.metadata.uploadedBy == request.auth.uid;
+    }
+  }
+}

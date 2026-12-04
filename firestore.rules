@@ -547,6 +547,26 @@ service cloud.firestore {
             && request.resource.data.createdBy == request.auth.uid));
     }
 
+    function validProjectNumberCreate(recordId, data) {
+      let sequencePath = /databases/$(database)/documents/projectSequences/$(data.tenantId);
+      return recordId.matches('P-[0-9]{3,}')
+        && data.projectNo == recordId
+        && data.sequence is int
+        && getAfter(sequencePath).data.latestProjectId == recordId
+        && getAfter(sequencePath).data.value == data.sequence
+        && getAfter(sequencePath).data.updatedBy == request.auth.uid;
+    }
+
+    function validProjectSequenceWrite(tenantId) {
+      let projectPath = /databases/$(database)/documents/installations/$(request.resource.data.latestProjectId);
+      return request.resource.data.latestProjectId is string
+        && getAfter(projectPath).data.tenantId == tenantId
+        && getAfter(projectPath).data.projectNo == request.resource.data.latestProjectId
+        && getAfter(projectPath).data.sequence == request.resource.data.value
+        && getAfter(projectPath).data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+
     function historyFeatureMatches(data) {
       return (data.recordType == 'sales' && data.feature == 'leads')
         || (data.recordType == 'quotation' && data.feature == 'quotations')
@@ -717,6 +737,35 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /projectSequences/{tenantId} {
+      allow get: if isSuperAdmin()
+        || hasActiveProfile() && tenantId == currentTenant();
+      allow list: if false;
+      allow create: if hasActiveProfile()
+        && collectionAllowed('installations')
+        && validTenant(request.resource.data)
+        && (isSuperAdmin() || tenantId == currentTenant())
+        && request.resource.data.tenantId == tenantId
+        && request.resource.data.value is int
+        && request.resource.data.value > 0
+        && request.resource.data.updatedBy == request.auth.uid
+        && validProjectSequenceWrite(tenantId);
+      allow update: if hasActiveProfile()
+        && collectionAllowed('installations')
+        && validTenant(resource.data)
+        && validTenant(request.resource.data)
+        && tenantId == resource.data.tenantId
+        && request.resource.data.tenantId == resource.data.tenantId
+        && (isSuperAdmin() || tenantId == currentTenant())
+        && request.resource.data.value is int
+        && request.resource.data.value > resource.data.value
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['value', 'latestProjectId', 'updatedAt', 'updatedBy'])
+        && validProjectSequenceWrite(tenantId);
+      allow delete: if false;
+    }
+
     match /invoices/{invoiceId} {
       allow read: if financeRecordAccess(resource.data);
       allow create: if financeManager()
@@ -817,6 +866,58 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /technicalInstallations/{projectId} {
+      allow read: if planAllows('installations')
+        && validTenant(resource.data)
+        && resource.data.projectId == projectId
+        && canAccessRecord(resource.data);
+      allow create: if planAllows('installations')
+        && validTenant(request.resource.data)
+        && request.resource.data.projectId == projectId
+        && exists(/databases/$(database)/documents/installations/$(projectId))
+        && get(/databases/$(database)/documents/installations/$(projectId)).data.tenantId == request.resource.data.tenantId
+        && request.resource.data.assignedTo == getAfter(/databases/$(database)/documents/installations/$(projectId)).data.assignedTo
+        && (isManagerOrAdmin() || request.resource.data.assignedTo == request.auth.uid)
+        && request.resource.data.status == 'DRAFT'
+        && request.resource.data.version == 1
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if planAllows('installations')
+        && validTenant(resource.data)
+        && validTenant(request.resource.data)
+        && resource.data.projectId == projectId
+        && request.resource.data.projectId == projectId
+        && resource.data.tenantId == request.resource.data.tenantId
+        && resource.data.status != 'APPROVED'
+        && request.resource.data.assignedTo == getAfter(/databases/$(database)/documents/installations/$(projectId)).data.assignedTo
+        && (resource.data.assignedTo == request.resource.data.assignedTo || isManagerOrAdmin())
+        && request.resource.data.version == resource.data.version + 1
+        && request.resource.data.status in ['DRAFT', 'CHANGES_REQUESTED', 'AWAITING_REVIEW', 'APPROVED']
+        && (
+          isManagerOrAdmin()
+            && (
+              resource.data.status in ['DRAFT', 'CHANGES_REQUESTED']
+                && request.resource.data.status in ['DRAFT', 'CHANGES_REQUESTED', 'AWAITING_REVIEW']
+              || resource.data.status == 'AWAITING_REVIEW'
+                && request.resource.data.status in ['APPROVED', 'CHANGES_REQUESTED']
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'approvedAt', 'approvedBy', 'reviewedAt',
+                  'reviewedBy', 'changeRequest', 'updatedAt', 'version',
+                  'auditTrail'
+                ])
+            )
+          || resource.data.assignedTo == request.auth.uid
+            && resource.data.status in ['DRAFT', 'CHANGES_REQUESTED']
+            && request.resource.data.status in ['DRAFT', 'CHANGES_REQUESTED', 'AWAITING_REVIEW']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'fields', 'panelSerials', 'equipmentChecks', 'qualityChecks',
+              'photos', 'completedSteps', 'signatureData', 'status',
+              'submittedAt', 'submittedBy', 'changeRequest', 'updatedAt',
+              'version', 'auditTrail', 'assignedTo'
+            ]))
+        && (request.resource.data.status != 'APPROVED' || isManagerOrAdmin());
+      allow delete: if false;
+    }
+
     match /{collection}/{recordId} {
       allow read: if isSuperAdmin()
         || collection == 'catalog'
@@ -859,6 +960,7 @@ service cloud.firestore {
             'stockMovements', 'amcs', 'serviceTickets', 'history'
           ]
           && validTenant(request.resource.data)
+          && (collection != 'installations' || validProjectNumberCreate(recordId, request.resource.data))
         || collection in ['documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates']
           && planAllows('documentation')
           && validTenant(request.resource.data)
@@ -940,7 +1042,8 @@ service cloud.firestore {
           'leads', 'followups', 'salesOrders', 'installations',
           'surveys', 'subsidies', 'subsidyClaims', 'loans', 'amcs', 'serviceTickets'
         ]
-          && canCreateRecord(collection);
+          && canCreateRecord(collection)
+          && (collection != 'installations' || validProjectNumberCreate(recordId, request.resource.data));
 
       allow update: if collection in ['customerUploadGrants', 'uploadGrantEvents', 'consentRecords']
           && planAllows('documentation')
@@ -1088,7 +1191,13 @@ service cloud.firestore {
           && validTenant(request.resource.data)
           && request.resource.data.tenantId == resource.data.tenantId
           && canAccessRecord(resource.data)
-          && (isManagerOrAdmin() || request.resource.data.assignedTo == request.auth.uid);
+          && (isManagerOrAdmin() || request.resource.data.assignedTo == request.auth.uid)
+          && (collection != 'installations'
+            || request.resource.data.assignedTo == resource.data.assignedTo
+              || isManagerOrAdmin())
+          && (collection != 'installations'
+            || request.resource.data.technicalSignoff == resource.data.technicalSignoff
+              || isManagerOrAdmin());
 
 
       allow delete: if isSuperAdmin()
