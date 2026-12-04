@@ -10,7 +10,11 @@
     "test:rules": "node --test tests/firestore-rules.test.mjs",
     "test:finance": "node --test tests/invoice-calculations.test.mjs",
     "test:solar-kits": "node --test tests/solar-kits.test.mjs",
-    "test:quotation-config": "node --test tests/quotation-config.test.mjs"
+    "test:quotation-config": "node --test tests/quotation-config.test.mjs",
+    "test:documentation": "node --test tests/documentation-workflows.test.mjs",
+    "test:project-documentation": "node --test tests/project-documentation.test.mjs",
+    "test:file-storage": "node --test tests/file-storage-verification.test.mjs",
+    "test:customer-upload": "node --test tests/customer-upload.test.mjs"
   },
   "dependencies": {
     "firebase-admin": "^14.5.0"

@@ -6,6 +6,13 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function activeTenantUser(userId, tenant) {
+      return userId is string
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.tenantId == tenant
+        && get(/databases/$(database)/documents/users/$(userId)).data.active == true;
+    }
+
     function profilePath() {
       return /databases/$(database)/documents/users/$(request.auth.uid);
     }
@@ -129,6 +136,9 @@ service cloud.firestore {
     function planAllows(feature) {
       return isSuperAdmin()
         || feature in ['leads', 'followups', 'quotations']
+        || (feature == 'documentation'
+          && hasActiveProfile()
+          && workspace().documentationEnabled == true)
         || (workspace().plan in ['business', 'growth', 'scale']
           && feature in [
             'surveys', 'installations', 'payments', 'subsidies', 'loans',
@@ -154,11 +164,12 @@ service cloud.firestore {
         : collection == 'installations' ? 'installations'
         : collection == 'surveys' ? 'surveys'
         : collection == 'payments' ? 'payments'
-        : collection == 'subsidies' ? 'subsidies'
+        : collection in ['subsidies', 'subsidyClaims', 'subsidyReceipts'] ? 'subsidies'
         : collection == 'loans' ? 'loans'
         : collection == 'inventory' ? 'inventory'
         : collection == 'stockMovements' ? 'stockMovements'
         : collection == 'amcs' ? 'amcs'
+        : collection in ['documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates', 'generationJobs', 'portalApplications', 'portalStatusEvents', 'documentationTasks', 'reminderRules', 'notificationOutbox', 'projectChecklists', 'checklistItems', 'documentVersions', 'documentReviews', 'uploadGrants', 'customerUploadGrants', 'uploadGrantEvents', 'consentRecords'] ? 'documentation'
         : collection == 'serviceTickets' ? 'serviceTickets'
         : '';
     }
@@ -810,6 +821,12 @@ service cloud.firestore {
       allow read: if isSuperAdmin()
         || collection == 'catalog'
           && validTenant(resource.data)
+        || collection in ['documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates', 'generationJobs', 'portalApplications', 'portalStatusEvents', 'documentationTasks', 'reminderRules', 'notificationOutbox', 'projectChecklists', 'checklistItems', 'documentVersions', 'documentReviews', 'uploadGrants', 'customerUploadGrants', 'uploadGrantEvents', 'consentRecords']
+          && planAllows('documentation')
+          && validTenant(resource.data)
+          && (isManagerOrAdmin()
+            || collection == 'documentationTasks' && resource.data.assignedTo == request.auth.uid
+            || collection == 'notificationOutbox' && resource.data.recipient == request.auth.uid)
         || isQuotationConfigurationCollection(collection)
           && canReadQuotationConfiguration(resource.data)
         || collection == 'solarKits'
@@ -823,9 +840,13 @@ service cloud.firestore {
           && historyFeatureMatches(resource.data)
           && planAllows(resource.data.feature)
           && canAccessRecord(resource.data)
+        || collection == 'subsidyReceipts'
+          && planAllows('subsidies')
+          && validTenant(resource.data)
+          && financeManager()
         || collection in [
           'leads', 'followups', 'quotations', 'salesOrders', 'installations',
-          'surveys', 'subsidies', 'loans', 'stockMovements', 'amcs', 'serviceTickets'
+          'surveys', 'subsidies', 'subsidyClaims', 'loans', 'stockMovements', 'amcs', 'serviceTickets'
         ]
           && collectionAllowed(collection)
           && validTenant(resource.data)
@@ -834,10 +855,49 @@ service cloud.firestore {
       allow create: if isSuperAdmin()
           && collection in [
             'leads', 'followups', 'salesOrders', 'installations',
-            'surveys', 'subsidies', 'loans', 'inventory', 'catalog', 'solarKits',
+            'surveys', 'subsidies', 'subsidyClaims', 'subsidyReceipts', 'loans', 'inventory', 'catalog', 'solarKits',
             'stockMovements', 'amcs', 'serviceTickets', 'history'
           ]
           && validTenant(request.resource.data)
+        || collection in ['documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates']
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isAdmin()
+          && request.resource.data.createdBy == request.auth.uid
+        || collection in ['projectChecklists', 'checklistItems']
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+        || collection in ['documentVersions', 'documentReviews', 'uploadGrants']
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+        || collection in ['customerUploadGrants', 'uploadGrantEvents', 'consentRecords']
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+        || collection in ['portalApplications', 'portalStatusEvents']
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+        || collection == 'documentationTasks'
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+          && (request.resource.data.ownerId == '' || activeTenantUser(request.resource.data.ownerId, request.resource.data.tenantId))
+          && request.resource.data.assignedTo == request.resource.data.ownerId
+        || collection == 'reminderRules'
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isAdmin()
+        || collection == 'notificationOutbox'
+          && planAllows('documentation')
+          && validTenant(request.resource.data)
+          && isManagerOrAdmin()
+        || collection == 'subsidyReceipts'
+          && planAllows('subsidies')
+          && validTenant(request.resource.data)
+          && financeManager()
         || collection == 'quotations'
           && isSuperAdmin()
           && validTenant(request.resource.data)
@@ -878,11 +938,97 @@ service cloud.firestore {
           && validQuotationSequenceIssue(request.resource.data, recordId)
         || collection in [
           'leads', 'followups', 'salesOrders', 'installations',
-          'surveys', 'subsidies', 'loans', 'amcs', 'serviceTickets'
+          'surveys', 'subsidies', 'subsidyClaims', 'loans', 'amcs', 'serviceTickets'
         ]
           && canCreateRecord(collection);
 
-      allow update: if isSuperAdmin()
+      allow update: if collection in ['customerUploadGrants', 'uploadGrantEvents', 'consentRecords']
+          && planAllows('documentation')
+          && isManagerOrAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+        || collection == 'portalApplications'
+          && planAllows('documentation')
+          && isManagerOrAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.projectId == resource.data.projectId
+        || collection == 'documentationTasks'
+          && planAllows('documentation')
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.projectId == resource.data.projectId
+          && request.resource.data.status in ['OPEN', 'IN_PROGRESS', 'SNOOZED', 'RESOLVED']
+          && (request.resource.data.ownerId == '' || activeTenantUser(request.resource.data.ownerId, request.resource.data.tenantId))
+          && request.resource.data.assignedTo == request.resource.data.ownerId
+          && (request.resource.data.status != 'SNOOZED' || request.resource.data.snoozedUntil is string
+            && request.resource.data.snoozedUntil != '')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'ownerId', 'assignedTo', 'dueAt', 'priority', 'status', 'resolvedAt',
+            'snoozedUntil', 'updatedAt', 'updatedBy'
+          ])
+          && (isManagerOrAdmin()
+            || resource.data.assignedTo == request.auth.uid
+              && request.resource.data.assignedTo == resource.data.assignedTo
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'resolvedAt', 'snoozedUntil', 'updatedAt', 'updatedBy'
+              ]))
+        || collection == 'reminderRules'
+          && planAllows('documentation')
+          && isAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+        || collection == 'notificationOutbox'
+          && planAllows('documentation')
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && (isManagerOrAdmin() || resource.data.recipient == request.auth.uid)
+        || collection == 'subsidyClaims'
+          && planAllows('subsidies')
+          && financeManager()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.projectId == resource.data.projectId
+          && (request.resource.data.assignedTo == resource.data.assignedTo
+            || activeTenantUser(request.resource.data.assignedTo, resource.data.tenantId))
+        || collection in ['documentVersions', 'uploadGrants']
+          && planAllows('documentation')
+          && isManagerOrAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && (collection != 'documentVersions'
+            || request.resource.data.versionNo == resource.data.versionNo)
+        || collection in ['projectChecklists', 'checklistItems']
+          && planAllows('documentation')
+          && isManagerOrAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.version == resource.data.version + 1
+        || collection in ['documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates']
+          && planAllows('documentation')
+          && isAdmin()
+          && validTenant(resource.data)
+          && validTenant(request.resource.data)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && (collection != 'workflowTemplates'
+            || resource.data.lifecycle != 'PUBLISHED'
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'lifecycle', 'effectiveTo', 'updatedAt', 'updatedBy', 'archivedAt'
+            ]))
+          && (collection != 'documentTemplates'
+            || resource.data.status != 'PUBLISHED'
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'updatedAt', 'updatedBy', 'archivedAt'
+            ]))
+        || isSuperAdmin()
           && collection in [
             'leads', 'followups', 'salesOrders', 'installations',
             'surveys', 'subsidies', 'loans', 'inventory', 'catalog', 'solarKits',
@@ -935,7 +1081,7 @@ service cloud.firestore {
             .hasAny(['sequence', 'quotationNumber'])
         || collection in [
           'leads', 'followups', 'salesOrders', 'installations',
-          'surveys', 'subsidies', 'loans', 'amcs', 'serviceTickets'
+          'surveys', 'subsidies', 'subsidyClaims', 'loans', 'amcs', 'serviceTickets'
         ]
           && collectionAllowed(collection)
           && validTenant(resource.data)
@@ -943,6 +1089,7 @@ service cloud.firestore {
           && request.resource.data.tenantId == resource.data.tenantId
           && canAccessRecord(resource.data)
           && (isManagerOrAdmin() || request.resource.data.assignedTo == request.auth.uid);
+
 
       allow delete: if isSuperAdmin()
           && collection in [

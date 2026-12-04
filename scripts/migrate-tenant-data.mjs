@@ -23,8 +23,14 @@ const canonicalRole = role => ({
 })[role] || role;
 const collections = [
   'users', 'leads', 'followups', 'quotations', 'installations', 'surveys',
-  'payments', 'subsidies', 'loans', 'inventory', 'stockMovements',
-  'amcs', 'serviceTickets', 'catalog', 'history'
+  'payments', 'subsidies', 'subsidyClaims', 'subsidyReceipts', 'loans', 'inventory', 'stockMovements',
+  'amcs', 'serviceTickets', 'catalog', 'history',
+  'documentationTypes', 'workflowTemplates', 'workflowRules', 'documentTemplates', 'generationJobs',
+  'portalApplications', 'portalStatusEvents',
+  'documentationTasks', 'reminderRules',
+  'projectChecklists', 'checklistItems',
+  'documentVersions', 'documentReviews', 'uploadGrants',
+  'customerUploadGrants', 'uploadGrantEvents', 'consentRecords'
 ];
 const historyFeatures = {
   sales: 'leads',

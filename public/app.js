@@ -36,6 +36,75 @@ import {
   verifiedBookingAdvance
 } from './quotation-workflow.js';
 import { createDemoInventoryProducts, createDemoSolarData } from './demo-solar-data.js';
+import {
+  DOCUMENT_CATEGORIES,
+  DOCUMENT_SENSITIVITY,
+  DOCUMENT_SOURCES,
+  RULE_ASSIGNED_ROLES,
+  RULE_OPERATORS,
+  RULE_REQUIREMENTS,
+  RULE_STAGES,
+  WORKFLOW_LIFECYCLES,
+  evaluateRuleCondition,
+  resolveWorkflowTemplate,
+  validateDocumentType,
+  validateWorkflowRule,
+  validateWorkflowTemplate
+} from './documentation-workflows.js';
+import {
+  calculateChecklistReadiness,
+  reconcileChecklistItems,
+  resolveProjectChecklist,
+  transitionChecklistItem
+} from './project-documentation.js';
+import {
+  DEFAULT_ALLOWED_MIME_TYPES,
+  applyScanResult,
+  createExpiringDownload,
+  finalizeDocumentVersion,
+  initiateDocumentUpload,
+  reviewDocumentVersion,
+  sha256Hex,
+  validateActualFileSignature
+} from './file-storage-verification.js';
+import {
+  createUploadGrant,
+  createUploadGrantEvent,
+  consumeUpload,
+  finalizeCustomerConsent,
+  exchangeUploadGrant,
+  verifyGrantOtp
+} from './customer-upload.js';
+import {
+  GENERATABLE_DOCUMENT_CODES,
+  createGenerationJob,
+  renderDocumentTemplate,
+  validateDocumentTemplate
+} from './document-generation.js';
+import {
+  PORTAL_APPLICATION_KINDS,
+  PORTAL_STATUSES,
+  createPortalStatusEvent,
+  portalApplicability,
+  portalReadinessWarnings,
+  validatePortalApplication
+} from './portal-tracking.js';
+import {
+  SUBSIDY_CLAIM_STATUSES,
+  SUBSIDY_ELIGIBILITY,
+  deriveSubsidyStatus,
+  reverseSubsidyReceipt,
+  summarizeSubsidyClaim,
+  validateSubsidyClaim,
+  validateSubsidyReceipt
+} from './subsidy-tracking.js';
+import {
+  buildReminderOutbox,
+  deriveDocumentationMetrics,
+  deriveDocumentationTasks,
+  serializeDocumentationCsv,
+  updateDocumentationTask
+} from './documentation-queue.js';
 
 /* SolarDesk CRM — functional browser demo and Firebase-powered multi-user portal. */
 (()=>{
@@ -85,7 +154,7 @@ const CONFIGURATION_GROUPS=[
  {id:'solarPackages',title:'Solar Packages & Pricing',modules:['solarPackages','kitCategories','customerPriceBooks','optionalUpgrades']},
  {id:'commercialSettings',title:'Commercial Settings',modules:['gstProfiles','subsidyConfigurations','paymentTemplates','quotationTemplates']}
 ];
-const HISTORY_TYPES={leads:'sales',quotations:'quotation',followups:'followup',payments:'collection',invoices:'invoice',creditNotes:'creditNote',paymentMilestones:'paymentMilestone',paymentReceipts:'paymentReceipt',installations:'project',surveys:'survey',subsidies:'subsidy',loans:'loan',inventory:'inventory',amcs:'amc',serviceTickets:'serviceTicket',kitCategories:'quotationConfig',materialCategories:'quotationConfig',materialMaster:'quotationConfig',systemConfigurations:'quotationConfig',structureConfigurations:'quotationConfig',bomTemplates:'quotationConfig',customerPriceBooks:'quotationConfig',solarPackages:'quotationConfig',gstProfiles:'quotationConfig',subsidyConfigurations:'quotationConfig',optionalUpgrades:'quotationConfig',paymentTemplates:'quotationConfig',quotationTemplates:'quotationConfig'};
+const HISTORY_TYPES={leads:'sales',quotations:'quotation',followups:'followup',payments:'collection',invoices:'invoice',creditNotes:'creditNote',paymentMilestones:'paymentMilestone',paymentReceipts:'paymentReceipt',installations:'project',surveys:'survey',subsidies:'subsidy',subsidyClaims:'subsidy',subsidyReceipts:'subsidy',loans:'loan',inventory:'inventory',amcs:'amc',serviceTickets:'serviceTicket',documentationTypes:'documentationType',workflowTemplates:'workflowTemplate',workflowRules:'workflowRule',documentTemplates:'documentationTemplate',portalApplications:'project',portalStatusEvents:'project',documentationTasks:'project',reminderRules:'project',kitCategories:'quotationConfig',materialCategories:'quotationConfig',materialMaster:'quotationConfig',systemConfigurations:'quotationConfig',structureConfigurations:'quotationConfig',bomTemplates:'quotationConfig',customerPriceBooks:'quotationConfig',solarPackages:'quotationConfig',gstProfiles:'quotationConfig',subsidyConfigurations:'quotationConfig',optionalUpgrades:'quotationConfig',paymentTemplates:'quotationConfig',quotationTemplates:'quotationConfig'};
 const HISTORY_FIELD_LABELS={customerName:'Customer / company',phone:'Mobile number',city:'City / district',category:'Project category',capacityKw:'Capacity (kWp)',monthlyBill:'Monthly EB bill',source:'Lead source',stage:'Sales stage',nextFollowUp:'Next follow-up',assignedTo:'Assigned to',notes:'Remarks',leadId:'Customer / lead',systemType:'System type',price:'Quoted project value',status:'Status',validUntil:'Valid until',type:'Activity type',dueDate:'Due date',kind:'Milestone',amount:'Amount',invoiceNo:'Invoice number',invoiceType:'Invoice type',totalAmount:'Total amount',taxableAmount:'Taxable value',discountAmount:'Discount',paymentMode:'Payment mode',referenceNo:'Transaction reference',installer:'EPC contractor / installer',targetDate:'Planned completion',surveyDate:'Survey date',roofArea:'Roof area (sq. ft.)',shading:'Shading assessment',discom:'DISCOM',applicationNo:'Application number',applicationDate:'Application date',bank:'Lender / bank',quantity:'Quantity',brand:'Brand',gstRate:'GST rate',expiryDate:'Expiry date',ticketType:'Service issue',milestones:'Project checklist'};
 const types=['Residential','Commercial','Industrial','Agricultural'];
 const DATA_PAGE_SIZE=50,IMPORT_PAGE_SIZE=100,MAX_IMPORT_ROWS=20000,IMPORT_BATCH_SIZE=400,IMPORT_HISTORY_BATCH_SIZE=10;
@@ -153,8 +222,8 @@ const DEFAULT_PAYMENT_MILESTONES=[{name:'Advance',percent:10,trigger:'Before exe
 const INVOICE_TYPES=['Proforma Invoice','Tax Invoice','Stage Payment Request'];
 const PAYMENT_MODES=['UPI','Bank transfer','Cheque','Cash','Payment gateway','Other'];
 function defaultInvoiceSettings(){return {invoicePrefix:'INV',taxMode:'split',gstin:'',address:'',state:'',bankName:'',bankAccount:'',ifsc:'',paymentTerms:'Due within 15 days',reminderOffsets:[3,0,7],milestones:DEFAULT_PAYMENT_MILESTONES.map(item=>({...item}))}}
-const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationPreview:['Quotation Generator','PRODUCT-BASED QUOTATIONS','Build a solar proposal from inventory products, additional charges, GST and payment milestones.'],bomTemplates:['BOM Templates','REUSABLE BILL OF MATERIALS','Configure active material lists and quantity rules used by the Quotation Generator.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My & Company Profile','ACCOUNT & QUOTATION DEFAULTS','Manage your account, company details and default quotation text.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
-let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages',quotationPreviewState=null;
+const PAGES={dashboard:['Dashboard','SALES COMMAND CENTER','See leads, surveys, installations and service work at a glance.'],leads:['Leads','CUSTOMER PIPELINE','Capture enquiries, assign owners and convert them into solar projects.'],followups:['Follow-ups','SALES ACTIVITIES','Stay on top of calls, meetings, site visits and upcoming tasks.'],surveys:['Site Surveys','FIELD ASSESSMENTS','Record roof, shading and DISCOM details for every site.'],quotations:['Quotations','GST SOLAR PROPOSALS','Build configured solar proposals with BOM, pricing, GST and subsidy estimates.'],quotationPreview:['Quotation Generator','PRODUCT-BASED QUOTATIONS','Build a solar proposal from inventory products, additional charges, GST and payment milestones.'],bomTemplates:['BOM Templates','REUSABLE BILL OF MATERIALS','Configure active material lists and quantity rules used by the Quotation Generator.'],quotationConfig:['Quotation Configuration','QUOTATION & PRICING SETUP','Manage tenant materials, system mappings, structures, BOMs, packages and commercial rules.'],documentation:['Documentation','DOCUMENTATION CONFIGURATION','Manage document types and versioned workflow templates.'],documentationTasks:['Documentation Tasks','PROJECT DOCUMENTATION WORK QUEUE','Review assigned document, authority and subsidy actions.'],installations:['Projects','PROJECT DELIVERY','Track ten solar installation milestones through handover.'],subsidies:['Subsidy Tracker','PM SURYA GHAR','Track subsidy applications from registration through disbursement.'],invoices:['Invoices','INVOICE MANAGEMENT','Create branded proforma, tax and stage-payment documents.'],payments:['Payments','PAYMENT TRACKING','Record payments, issue receipts and monitor outstanding balances.'],loans:['Loans','CUSTOMER FINANCING','Track solar financing applications, sanctions and disbursements.'],inventory:['Inventory & Catalog','STOCK MANAGEMENT','Manage product rates, GST defaults and available project stock.'],reports:['Reports','SALES & COLLECTIONS','Review lead sources, pipeline conversion and outstanding collections.'],afterSales:['After-Sales','AMC & SERVICE','Manage service tickets, AMC contracts and renewal dates.'],salesTeam:['Sales Team','SALES TEAM MANAGEMENT','Manage salespeople and sales team access.'],projectTeam:['Project Team','PROJECT TEAM MANAGEMENT','Manage project executives and project team access.'],profile:['My & Company Profile','ACCOUNT & QUOTATION DEFAULTS','Manage your account, company details and default quotation text.'],subscription:['Subscription','COMPANY SUBSCRIPTION','View subscription details and account limits.']};
+let isDemo=true,fb={},currentUser=null,currentPage='dashboard',db={workspace:null,workspaces:[],users:[],leads:[],followups:[],quotations:[],salesOrders:[],installations:[],payments:[],invoices:[],creditNotes:[],paymentMilestones:[],paymentReceipts:[],paymentReminders:[],surveys:[],subsidies:[],subsidyClaims:[],subsidyReceipts:[],loans:[],inventory:[],catalog:[],solarKits:[],kitCategories:[],materialCategories:[],materialMaster:[],systemConfigurations:[],structureConfigurations:[],bomTemplates:[],customerPriceBooks:[],solarPackages:[],gstProfiles:[],subsidyConfigurations:[],optionalUpgrades:[],paymentTemplates:[],quotationTemplates:[],documentationTypes:[],workflowTemplates:[],workflowRules:[],documentTemplates:[],generationJobs:[],portalApplications:[],portalStatusEvents:[],documentationTasks:[],reminderRules:[],notificationOutbox:[],projectChecklists:[],checklistItems:[],documentVersions:[],documentReviews:[],uploadGrants:[],customerUploadGrants:[],uploadGrantEvents:[],consentRecords:[],stockMovements:[],amcs:[],serviceTickets:[],history:[]},selectedFilter='',searchText='',busy=false,leadImportRows=null,leadImportReady=false,leadImportPage=0,leadImportProgress=null,tablePages={},quotationConfigTab='solarPackages',quotationPreviewState=null,documentationTab='types';
 const requestedDemo=new URLSearchParams(window.location.search).get('demo')==='1';
 const requestedPlan=new URLSearchParams(window.location.search).get('plan');
 const requestedDemoPlan=requestedDemo&&Object.prototype.hasOwnProperty.call(PLAN_LIMITS,requestedPlan)?requestedPlan:null;
@@ -204,7 +273,8 @@ const $app=$('#app');
 function userPlanLimitError(existing,profile){if(!profile.active)return'';if(existing?.active===true&&canonicalRole(existing.role)===canonicalRole(profile.role))return'';const role=canonicalRole(profile.role),limit=planRoleLimit(role),count=activeRoleCount(role,db.users,existing?.active===true?existing.id:'');if(count+1>limit)return limit===0?`${workspacePlan().name} does not include ${roleLabel(role)} accounts.`:`${workspacePlan().name} allows up to ${limit} ${roleLabel(role)}${limit===1?'':'s'}.`;return''}
 function applyDemoPlan(planId){const plan=PLAN_LIMITS[planId];if(!isDemo||!plan)throw Error('Choose a valid plan from the demo portal.');db.workspace.plan=planId;const eligible=db.users.filter(user=>user.role!=='super_admin'),priority=user=>['business_owner','admin'].includes(user.role)?0:user.id===uid()?1:2,remainingCaps={...plan.roleCaps},activeUsers=eligible.filter(user=>user.active===true).sort((a,b)=>priority(a)-priority(b));let deactivatedCount=0,activatedCount=0;for(const user of activeUsers){const role=canonicalRole(user.role);if((remainingCaps[role]||0)>0){if(Number.isFinite(remainingCaps[role]))remainingCaps[role]--}else{user.active=false;user.seatLimitDeactivated=true;deactivatedCount++}}const activeCounts=Object.fromEntries(Object.keys(plan.roleCaps).map(role=>[role,activeRoleCount(role,eligible)]));for(const user of eligible.filter(user=>user.active!==true&&user.seatLimitDeactivated!==false).sort((a,b)=>priority(a)-priority(b))){const role=canonicalRole(user.role),cap=planRoleLimit(role,plan);if((activeCounts[role]||0)<cap){user.active=true;user.seatLimitDeactivated=false;activeCounts[role]++;activatedCount++}}db.workspace.activeUserCount=eligible.filter(user=>user.active===true).length;const signedInUser=db.users.find(user=>user.id===uid());if(signedInUser&&signedInUser.role!=='super_admin'&&!signedInUser.active){const fallback=db.users.find(user=>user.active===true&&['business_owner','admin'].includes(user.role))||db.users.find(user=>user.active===true&&user.role!=='super_admin');if(fallback){currentUser=normalizeUser(fallback);try{localStorage.setItem(demoUserStorageKey,fallback.id)}catch{}}}saveDemo();return {activatedCount,deactivatedCount}}
 function planSeatChangeNote(changes,seats){const parts=[];if(changes.deactivatedCount)parts.push(`${changes.deactivatedCount} account${changes.deactivatedCount===1?' was':'s were'} disabled`);if(changes.activatedCount)parts.push(`${changes.activatedCount} previously plan-disabled account${changes.activatedCount===1?' was':'s were'} reactivated`);return parts.length?` ${parts.join('; ')} to fit the ${planSeatLabelFor(seats)} plan allocation.`:''}
-function featurePageAllowed(page){if(['quotationPreview','quotations','bomTemplates'].includes(page))return !superAdmin()&&planHasFeature('quotations');if(page==='quotationConfig')return false;if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
+function documentationEnabled(){return isDemo || superAdmin() || db.workspace?.documentationEnabled===true}
+function featurePageAllowed(page){if(page==='documentation')return documentationEnabled()&&businessManager();if(page==='documentationTasks')return documentationEnabled()&&!superAdmin();if(['quotationPreview','quotations','bomTemplates'].includes(page))return !superAdmin()&&planHasFeature('quotations');if(page==='quotationConfig')return false;if(superAdmin())return Boolean(PAGES[page]);if(page==='salesTeam')return canViewTeam('sales');if(page==='projectTeam')return canViewTeam('project');const feature=page==='invoices'?'payments':page;return page==='dashboard'||page==='leads'||page==='profile'||page==='subscription'||planHasFeature(feature)}
 function updateSalesLinks(){
  const email=String(window.SOLARCRM_SALES_EMAIL||'').trim(),phone=String(window.SOLARCRM_WHATSAPP_NUMBER||'').replace(/\D/g,''),salesPhone=String(window.SOLARCRM_SALES_PHONE||'').replace(/\D/g,''),booking=String(window.SOLARCRM_DEMO_BOOKING_URL||'').trim();
  const validEmail=/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email),validPhone=phone.length>=8,validSalesPhone=salesPhone.length>=10&&salesPhone.length<=15;
@@ -275,7 +345,25 @@ function seed(){
  ];
  const salesOrders=quotations.filter(q=>q.status==='Accepted').map((q,i)=>({id:'SO-'+String(i+1).padStart(3,'0'),leadId:q.leadId,quotationId:q.id,assignedTo:q.assignedTo,status:'Confirmed',contractBasis:'GST inclusive',initialDepositPercent:20,contractValue:q.customerPayable??q.price,createdAt:q.createdAt,createdBy:q.createdBy}));
  const invoiceSettings=defaultInvoiceSettings(),paymentMilestones=demoPaymentMilestones(quotations,salesOrders,installations,invoiceSettings);
- return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings,workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones,paymentReceipts:[],paymentReminders:[],surveys,subsidies,loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,stockMovements,amcs,serviceTickets,history:[]};
+ const documentationTypes=[
+  {id:'DOC-ELECTRICITY-BILL',tenantId:'demo-workspace',code:'CUSTOMER_ELECTRICITY_BILL',name:'Electricity bill',description:'Latest customer electricity bill',category:'Customer',allowedMimeTypes:['application/pdf','image/jpeg','image/png'],maxBytes:10485760,sensitivity:'NORMAL',source:'UPLOAD',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-IDENTITY-PROOF',tenantId:'demo-workspace',code:'CUSTOMER_IDENTITY_PROOF',name:'Identity/address proof',description:'Customer identity and address document',category:'Customer',allowedMimeTypes:['application/pdf','image/jpeg','image/png'],maxBytes:10485760,sensitivity:'RESTRICTED',source:'UPLOAD',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-PORTAL-ACK',tenantId:'demo-workspace',code:'AUTHORITY_PORTAL_ACKNOWLEDGEMENT',name:'Portal acknowledgement',description:'Official portal acknowledgement',category:'Authority',allowedMimeTypes:['application/pdf','image/jpeg','image/png'],maxBytes:10485760,sensitivity:'NORMAL',source:'AUTHORITY',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-SLD',tenantId:'demo-workspace',code:'TECHNICAL_SLD',name:'Single-line diagram',description:'Approved electrical single-line diagram',category:'Technical',allowedMimeTypes:['application/pdf'],maxBytes:10485760,sensitivity:'NORMAL',source:'GENERATED',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-INSTALLATION-REPORT',tenantId:'demo-workspace',code:'INSTALLATION_REPORT',name:'Installation report',description:'Internal project installation summary; not an authority certificate',category:'Technical',allowedMimeTypes:['application/pdf'],maxBytes:10485760,sensitivity:'NORMAL',source:'GENERATED',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-EQUIPMENT-SERIAL-SHEET',tenantId:'demo-workspace',code:'EQUIPMENT_SERIAL_SHEET',name:'Equipment serial sheet',description:'Internal equipment inventory sheet',category:'Technical',allowedMimeTypes:['application/pdf'],maxBytes:10485760,sensitivity:'NORMAL',source:'GENERATED',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'DOC-HANDOVER-ACK',tenantId:'demo-workspace',code:'HANDOVER_ACKNOWLEDGEMENT',name:'Handover acknowledgement',description:'Internal handover acknowledgement; not an authority approval',category:'Customer',allowedMimeTypes:['application/pdf'],maxBytes:10485760,sensitivity:'NORMAL',source:'GENERATED',active:true,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'}
+ ];
+ const workflowTemplates=[
+  {id:'WF-TN-SUBSIDY-DRAFT',tenantId:'demo-workspace',name:'TN Residential On-grid Subsidy',version:1,lifecycle:'PUBLISHED',discomId:'TANGEDCO',customerCategory:'Residential',systemType:'On-grid',schemeCode:'PM_SURYA_GHAR',minCapacityKw:1,maxCapacityKw:10,priority:100,isTenantDefault:false,effectiveFrom:'2026-01-01',effectiveTo:'',createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'WF-TN-NONSUBSIDY-DRAFT',tenantId:'demo-workspace',name:'TN Residential Non-subsidy On-grid',version:1,lifecycle:'DRAFT',discomId:'TANGEDCO',customerCategory:'Residential',systemType:'On-grid',schemeCode:'NONE',minCapacityKw:1,maxCapacityKw:null,priority:50,isTenantDefault:false,effectiveFrom:'2026-01-01',effectiveTo:'',createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'WF-TN-OFFGRID-DRAFT',tenantId:'demo-workspace',name:'TN Off-grid / Hybrid',version:1,lifecycle:'DRAFT',discomId:'TANGEDCO',customerCategory:'Residential',systemType:'Off-grid',schemeCode:'NONE',minCapacityKw:null,maxCapacityKw:null,priority:50,isTenantDefault:false,effectiveFrom:'2026-01-01',effectiveTo:'',createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'}
+ ];
+ const workflowRules=[
+  {id:'WR-001',tenantId:'demo-workspace',templateVersionId:'WF-TN-SUBSIDY-DRAFT',documentTypeId:'DOC-ELECTRICITY-BILL',stageCode:'Site Survey Scheduled',requirement:'REQUIRED',condition:{field:'schemeCode',operator:'equals',value:'PM_SURYA_GHAR'},assignedRole:'documentation_executive',reviewRequired:true,dueOffsetDays:2,anchorEvent:'PROJECT_CREATED',sortOrder:10,allowWaiver:false,allowMultiple:false,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'},
+  {id:'WR-002',tenantId:'demo-workspace',templateVersionId:'WF-TN-SUBSIDY-DRAFT',documentTypeId:'DOC-PORTAL-ACK',stageCode:'Subsidy Disbursement',requirement:'CONDITIONAL',condition:{field:'schemeCode',operator:'equals',value:'PM_SURYA_GHAR'},assignedRole:'documentation_executive',reviewRequired:true,dueOffsetDays:30,anchorEvent:'APPLICATION_SUBMITTED',sortOrder:20,allowWaiver:true,allowMultiple:false,createdAt:stamp(),updatedAt:stamp(),createdBy:'demo-admin'}
+ ];
+ return {workspace:{id:'demo-workspace',name:DEMO_COMPANY_NAME,plan:requestedDemoPlan||'growth',active:true,documentationEnabled:true,activeUserCount:users.filter(user=>user.active&&user.role!=='super_admin').length},invoiceSettings,workspaces:[{id:'sample-company-1',name:'Aster Solar',plan:'free',active:true,activeUserCount:1},{id:'sample-company-2',name:'BluePeak Energy',plan:'starter',active:true,activeUserCount:3},{id:'sample-company-3',name:'Sunfield Renewables',plan:'growth',active:true,activeUserCount:12}],users,leads,followups,quotations,salesOrders,installations,payments,invoices:[],creditNotes:[],paymentMilestones,paymentReceipts:[],paymentReminders:[],surveys,subsidies,subsidyClaims:[],subsidyReceipts:[],loans,inventory,catalog:inventory.map(({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})=>({id,name,category,brand,solarCapacityKw,panelCapacityWp,panelClassification,unit,unitRate,gstRate,quantityPerSystem,priceSlabs})),solarKits,...demoSolarData.configurations,documentationTypes,workflowTemplates,workflowRules,documentTemplates:[],generationJobs:[],portalApplications:[],portalStatusEvents:[],documentationTasks:[],reminderRules:[],notificationOutbox:[],projectChecklists:[],checklistItems:[],documentVersions:[],documentReviews:[],uploadGrants:[],customerUploadGrants:[],uploadGrantEvents:[],consentRecords:[],stockMovements,amcs,serviceTickets,history:[]};
 }
 function saveDemo(){if(isDemo)try{localStorage.setItem(demoStorageKey,JSON.stringify(db))}catch(e){console.warn('Demo browser storage unavailable',e)}}
 function mergeDemoQuotationConfigurations(configurations,defaults){
@@ -450,7 +538,7 @@ function mergeDemoSolarKits(kits,defaults,refreshDemoSource=false){
  }
  return result.map(kit=>({...normalizeSolarKitMaterials(kit),pricing:[]}));
 }
-function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits,Number(db.demoMaterialMasterVersion||0)<7);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
+function demoInit(){isDemo=true;let fresh=false;try{db=JSON.parse(localStorage.getItem(demoStorageKey)||'null')||seed();fresh=!localStorage.getItem(demoStorageKey)}catch{db=seed();fresh=true}const sample=fresh?db:seed();for(const collection of ['history','surveys','subsidies','subsidyClaims','subsidyReceipts','loans','inventory','catalog','solarKits','stockMovements','amcs','serviceTickets','salesOrders','workspaces','invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders','documentationTypes','workflowTemplates','workflowRules','documentTemplates','generationJobs','portalApplications','portalStatusEvents','documentationTasks','reminderRules','notificationOutbox','projectChecklists','checklistItems','documentVersions','documentReviews','uploadGrants','customerUploadGrants','uploadGrantEvents','consentRecords',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)]){db[collection]=db[collection]||sample[collection]||[]}db.solarKits=mergeDemoSolarKits(db.solarKits,sample.solarKits,Number(db.demoMaterialMasterVersion||0)<7);db=mergeDemoQuotationConfigurations(db,sample);db.customerPriceBooks=[];db.invoiceSettings=db.invoiceSettings||sample.invoiceSettings||defaultInvoiceSettings();db.workspace=db.workspace||sample.workspace;db.leads=db.leads.map(lead=>({...lead,stage:normalizeLeadStage(lead.stage)}));db.followups=(db.followups||[]).map(followup=>({...followup,status:normalizeFollowupStatus(followup.status)}));db.surveys=(db.surveys||[]).map(survey=>({...survey,status:normalizeSurveyStatus(survey.status)}));db.payments=(db.payments||[]).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)}));for(const project of db.installations){if(project.status==='Planning')project.status='Material Procurement';else if(project.status==='Material Ordered')project.status='Structure Installation';else if(project.status==='Structure')project.status='Module Installation';else if(project.status==='Panels')project.status='Inverter & Wiring';else if(project.status==='Wiring')project.status='Testing & Commissioning';else if(project.status==='Commissioned')project.status='Subsidy Disbursement'}if(!db.users.some(u=>['project_manager'].includes(canonicalRole(u.role))))db.users.push({id:'demo-project-manager',name:'Project Manager',email:'project.manager@example.com',role:'project_manager',active:true});if(!db.users.some(u=>canonicalRole(u.role)==='project_executive'))db.users.push(...['Gokul T (Project)','Lakshmi K (Project)','Harish V (Project)'].map((name,i)=>({id:'demo-project-'+(i+1),name,email:'project'+(i+1)+'@example.com',role:'project_executive',active:true})));db.users=db.users.filter(user=>user.role!=='super_admin').map(normalizeUser);if(!db.users.length){db=seed()}db.workspace.activeUserCount=Math.max(num(db.workspace.activeUserCount),db.users.filter(user=>user.active).length);const demoAdmin=db.users.find(user=>user.id==='demo-admin');if(demoAdmin?.name==='Admin')demoAdmin.name='Business Owner';let last=null;try{last=localStorage.getItem(demoUserStorageKey)}catch{};currentUser=normalizeUser(db.users.find(u=>u.id===last)||db.users[0]);saveDemo();showApp()}
 function loginError(e){let msg=e?.message||'Unable to sign in.';if(msg.includes('auth/invalid-credential')||msg.includes('auth/wrong-password'))msg='Incorrect email or password.';if(msg.includes('auth/operation-not-allowed'))msg='Google sign-in is not enabled for this Firebase project. Ask the administrator to enable the Google provider.';if(msg.includes('auth/unauthorized-domain'))msg='This website domain is not authorized for Firebase sign-in. Ask the administrator to add it in Firebase Authentication settings.';if(msg.includes('auth/popup-blocked'))msg='The Google sign-in popup was blocked. Allow popups for this site and try again.';if(msg.includes('Missing or insufficient permissions'))msg='You do not have permission for this workspace. Check the user profile and Firestore rules.';$('#login-error').textContent=msg;toast(msg,true)}
 async function initFirebase(){
  isDemo=false;$('#login').classList.remove('hidden');const v='13.1.0';const [app,auth,store]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`)]);
@@ -500,7 +588,8 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  const workspace={id:workspaceSnapshot.id,...workspaceSnapshot.data(),plan:normalizePlanId(workspaceSnapshot.data().plan)};
  if(!PLAN_LIMITS[workspace.plan])throw Error('The company workspace has an invalid subscription tier. Ask the administrator to correct it.');
  db.workspace=workspace;
- const baseCols=['leads','followups','quotations','salesOrders','installations','surveys','catalog','solarKits','history',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)];
+ const baseCols=['leads','followups','quotations','salesOrders','installations','surveys','catalog','solarKits','history','subsidyClaims','subsidyReceipts','documentationTypes','workflowTemplates','workflowRules','documentTemplates','generationJobs','portalApplications','portalStatusEvents','documentationTasks','projectChecklists','checklistItems','documentVersions','documentReviews','uploadGrants','customerUploadGrants','uploadGrantEvents','consentRecords',...QUOTATION_CONFIG_MODULES.map(module=>module.collection)];
+ if(elevated())baseCols.push('reminderRules');
  const featureCols=Object.keys(TIER_FEATURES).filter(name=>superAdmin()||planHasFeature(name));
  const financeCols=superAdmin()||planHasFeature('payments')?['invoices','creditNotes','paymentMilestones','paymentReceipts','paymentReminders']:[];
  const cols=[...new Set([...baseCols,...featureCols,...financeCols])];
@@ -534,7 +623,7 @@ async function fetchRecords(){if(isDemo)return;if(superAdmin()&&!tenantId())thro
  await expireOpenQuotations();
  await reconcileAcceptedQuotations();
 }
-async function createHistory(entry){const item={...entry,tenantId:tenantId(),feature:({sales:'leads',quotation:'quotations',quotationConfig:'quotations',followup:'followups',collection:'payments',invoice:'payments',creditNote:'payments',paymentMilestone:'payments',paymentReceipt:'payments',paymentReminder:'payments',project:'installations',survey:'surveys',subsidy:'subsidies',loan:'loans',inventory:'inventory',amc:'afterSales',serviceTicket:'afterSales'})[entry.recordType],actorId:uid(),actorName:currentUser.name||'Team member',createdAt:stamp()};if(isDemo){item.id='H-'+Date.now().toString(36)+Math.floor(Math.random()*999);db.history.unshift(item);saveDemo();return item.id}const r=await fb.api.addDoc(fb.api.collection(fb.store,'history'),item);return r.id}
+async function createHistory(entry){const item={...entry,tenantId:tenantId(),assignedTo:entry.assignedTo||uid(),feature:({sales:'leads',quotation:'quotations',quotationConfig:'quotations',documentationType:'documentation',workflowTemplate:'documentation',workflowRule:'documentation',documentationTemplate:'documentation',followup:'followups',collection:'payments',invoice:'payments',creditNote:'payments',paymentMilestone:'payments',paymentReceipt:'payments',paymentReminder:'payments',project:'installations',survey:'surveys',subsidy:'subsidies',loan:'loans',inventory:'inventory',amc:'afterSales',serviceTicket:'afterSales'})[entry.recordType],actorId:uid(),actorName:currentUser.name||'Team member',createdAt:stamp()};if(isDemo){item.id='H-'+Date.now().toString(36)+Math.floor(Math.random()*999);db.history.unshift(item);saveDemo();return item.id}const r=await fb.api.addDoc(fb.api.collection(fb.store,'history'),item);return r.id}
 function historyValue(field,value){if(value===undefined||value===null||value==='')return '(empty)';if(field==='assignedTo')return personOf(value);if(field==='leadId')return leadOf(value)?.customerName||String(value);if(field==='milestones'&&Array.isArray(value))return value.map(item=>`${item.name}: ${item.status}`).join('; ');if(typeof value==='boolean')return value?'Yes':'No';return String(value)}
 function nextQuotationSequence(){return Math.max(0,...(db.quotations||[]).map(quote=>{const match=String(quote.quotationNumber||quote.id||'').match(/^Q-(\d+)$/i);return Math.max(num(quote.sequence),Number(match?.[1]||0))}))+1}
 function formatQuotationNumber(sequence){return `Q-${String(sequence).padStart(3,'0')}`}
@@ -677,14 +766,96 @@ function pageHead(){
  const salesTeamVisible=canViewTeam('sales'),projectTeamVisible=canViewTeam('project'),teamManagementVisible=salesTeamVisible||projectTeamVisible;
  $('.nav-caption-bottom').classList.toggle('hidden',!teamManagementVisible);$('#team-link').classList.toggle('hidden',!salesTeamVisible);$('#project-team-link').classList.toggle('hidden',!projectTeamVisible)
 }
-function render(){if(!currentUser)return;if(!featurePageAllowed(currentPage)){const blockedPage=currentPage;currentPage=superAdmin()?'subscription':'dashboard';toast(superAdmin()?'Super Admin access is limited to subscriptions and profile.':blockedPage==='subscription'?`${PAGES[blockedPage][0]} is available only to a Super Admin.`:blockedPage==='salesTeam'||blockedPage==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[blockedPage]?.[0]||'this feature'}.`,true)}pageHead();tableRenderIndex=0;const renderers={dashboard:renderDashboard,leads:()=>leadImportRows?renderLeadImportPreview():renderLeads(),followups:renderFollowups,surveys:()=>renderFeaturePage('surveys'),quotations:renderQuotes,quotationPreview:renderQuotationPreview,bomTemplates:renderBomTemplatesPage,quotationConfig:renderQuotationConfiguration,installations:renderInstallations,subsidies:()=>renderFeaturePage('subsidies'),invoices:renderInvoices,payments:renderPayments,loans:()=>renderFeaturePage('loans'),inventory:()=>renderFeaturePage('inventory'),reports:renderReports,afterSales:()=>renderFeaturePage('afterSales'),salesTeam:()=>renderTeam('sales'),projectTeam:()=>renderTeam('project'),profile:renderProfile,subscription:()=>superAdmin()?renderGlobalSubscriptions():renderSubscription()};let markup=renderers[currentPage]();if(currentPage==='subscription'&&!superAdmin()){markup=markup.replace('<h3>Solar Company Name —',`<h3>${esc(companyName())} —`);if(businessManager())markup=markup.replace(/<li>Create the owner's <code>users\/\{uid\}<\/code>[\s\S]*?<\/li>/,'<li>Create the initial owner profile in Firebase Console, then run the documented tenant data migration before deploying Firestore rules.</li>')}$('#page-content').innerHTML=markup;bindFilters()}
+function render(){if(!currentUser)return;if(!featurePageAllowed(currentPage)){const blockedPage=currentPage;currentPage=superAdmin()?'subscription':'dashboard';toast(superAdmin()?'Super Admin access is limited to subscriptions and profile.':blockedPage==='subscription'?`${PAGES[blockedPage][0]} is available only to a Super Admin.`:blockedPage==='salesTeam'||blockedPage==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[blockedPage]?.[0]||'this feature'}.`,true)}pageHead();tableRenderIndex=0;const renderers={dashboard:renderDashboard,leads:()=>leadImportRows?renderLeadImportPreview():renderLeads(),followups:renderFollowups,surveys:()=>renderFeaturePage('surveys'),quotations:renderQuotes,quotationPreview:renderQuotationPreview,bomTemplates:renderBomTemplatesPage,quotationConfig:renderQuotationConfiguration,documentation:renderDocumentationConfiguration,documentationTasks:renderDocumentationTasks,installations:renderInstallations,subsidies:renderSubsidyPortfolio,invoices:renderInvoices,payments:renderPayments,loans:()=>renderFeaturePage('loans'),inventory:()=>renderFeaturePage('inventory'),reports:renderReports,afterSales:()=>renderFeaturePage('afterSales'),salesTeam:()=>renderTeam('sales'),projectTeam:()=>renderTeam('project'),profile:renderProfile,subscription:()=>superAdmin()?renderGlobalSubscriptions():renderSubscription()};let markup=renderers[currentPage]();if(currentPage==='subscription'&&!superAdmin()){markup=markup.replace('<h3>Solar Company Name —',`<h3>${esc(companyName())} —`);if(businessManager())markup=markup.replace(/<li>Create the owner's <code>users\/\{uid\}<\/code>[\s\S]*?<\/li>/,'<li>Create the initial owner profile in Firebase Console, then run the documented tenant data migration before deploying Firestore rules.</li>')}$('#page-content').innerHTML=markup;bindFilters()}
 
+function renderDocumentationTasks(){
+ const accessibleProjects=visible(db.installations||[]),tasks=deriveDocumentationTasks({
+  projects:accessibleProjects,checklists:db.projectChecklists||[],checklistItems:db.checklistItems||[],
+  portalApplications:db.portalApplications||[],subsidyClaims:db.subsidyClaims||[],
+  existingTasks:db.documentationTasks||[],now:new Date()
+ }).filter(task=>elevated()||task.ownerId===uid());
+ const selected=matching(tasks,task=>[task.title,task.taskKind,task.projectId,leadOf((db.installations||[]).find(project=>project.id===task.projectId)?.leadId)?.customerName||'',personOf(task.ownerId)].join(' '));
+ const rows=selected.map(task=>{
+  const project=(db.installations||[]).find(item=>item.id===task.projectId);
+  const canEdit=elevated()||task.ownerId===uid();
+  return `<tr><td><strong>${esc(leadOf(project?.leadId)?.customerName||'Project')}</strong><small>${esc(project?.id||task.projectId)}</small></td><td>${esc(task.title)}</td><td>${esc(personOf(task.ownerId)||'Unassigned')}</td><td>${tag(task.priority)}</td><td>${task.dueAt?dateLabel(task.dueAt):'No due date'}${task.snoozedUntil?`<small>Snoozed until ${dateLabel(task.snoozedUntil)}</small>`:''}</td><td>${tag(task.status)}</td><td>${canEdit?`<button class="cell-action" data-manage-documentation-task="${esc(task.id)}">Manage</button>`:'—'}${project?`<button class="cell-action" data-open-task-project="${esc(project.id)}">Project</button>`:''}</td></tr>`;
+ }).join('');
+ const reminderPreview=window.__documentationReminderPreview||[];
+ const reminderRows=reminderPreview.map(item=>`<tr><td>${esc(item.recipient)}</td><td>${esc(item.taskId)}</td><td>${dateLabel(item.scheduledAt)}</td><td>${tag(item.deliveryStatus)}</td></tr>`).join('');
+ return `<div class="panel"><div class="table-top"><div><div class="panel-title">My documentation tasks <span class="muted-small">(${selected.length})</span></div><div class="panel-subtitle">Tasks reflect outstanding source records. Snoozing only delays reminders and never changes readiness or deadlines.</div></div>${filterBar('Search project, owner or task...', ['OPEN','IN_PROGRESS','SNOOZED','RESOLVED'])}</div>${table(['Project / customer','Action','Owner','Priority','Due','Status','Actions'],rows||'<tr><td colspan="7">No documentation tasks require attention.</td></tr>')}<div class="panel-head"><div><div class="panel-title">Reminder rules</div><div class="panel-subtitle">In-app preview only. A scheduled job and delivery provider are not deployed.</div></div>${businessManager()?'<button class="btn subtle" type="button" data-new-reminder-rule>+ Add in-app rule</button>':''}<button class="btn subtle" type="button" data-preview-documentation-reminders>Preview due reminders</button><button class="btn subtle" type="button" data-export-documentation-tasks>Export summary CSV</button></div><div class="info-note">No email, SMS or WhatsApp messages are sent. Reminder previews are deduplicated and are not an active scheduler/outbox worker.</div>${table(['Recipient','Task','Preview date','Delivery'],reminderRows||'<tr><td colspan="4">No reminder preview generated.</td></tr>')}</div>`;
+}
+async function syncDocumentationTaskRecords(){
+ const tasks=deriveDocumentationTasks({
+  projects:visible(db.installations||[]),checklists:db.projectChecklists||[],checklistItems:db.checklistItems||[],
+  portalApplications:db.portalApplications||[],subsidyClaims:db.subsidyClaims||[],
+  existingTasks:db.documentationTasks||[],now:new Date()
+ });
+ for(const task of tasks){
+  const existing=(db.documentationTasks||[]).find(item=>item.stableKey===task.stableKey);
+  if(existing){
+   if(existing.status!==task.status||existing.resolvedAt!==task.resolvedAt){
+    await writeRecord('documentationTasks',{...existing,status:task.status,resolvedAt:task.resolvedAt,updatedAt:stamp()},existing.id);
+   }
+  }else{
+   const {id,...record}=task;
+   await writeRecord('documentationTasks',record,'');
+  }
+ }
+}
+function openDocumentationTask(task){
+ const ownerOptions=(db.users||[]).filter(user=>user.active&&user.role!=='super_admin').map(user=>({id:user.id,name:user.name}));
+ const snoozeValue=task.snoozedUntil?new Date(task.snoozedUntil).toLocaleString('sv-SE').replace(' ','T').slice(0,16):'';
+ openModal('Manage documentation task','Task ownership and snooze do not change document status, project readiness or the underlying due date.',`
+ ${elevated()?select('ownerId','Assigned owner',ownerOptions,task.ownerId||'',false):''}
+ ${elevated()?input('dueAt','Task due date',String(task.dueAt||'').slice(0,10),'date'):''}
+ ${select('status','Task status',[{id:'OPEN',name:'Open'},{id:'IN_PROGRESS',name:'In progress'},{id:'SNOOZED',name:'Snoozed'},{id:'RESOLVED',name:'Resolved'}],task.status||'OPEN')}
+ ${input('snoozedUntil','Snooze reminders until',snoozeValue,'datetime-local')}
+ `,async values=>{
+  let updated={...task};
+ if(elevated()&&values.ownerId&&values.ownerId!==task.ownerId)updated=updateDocumentationTask(updated,'ASSIGN',{ownerId:values.ownerId,actorId:uid()});
+ if(elevated()&&values.dueAt&&values.dueAt!==String(task.dueAt||'').slice(0,10))updated=updateDocumentationTask(updated,'SET_DUE_DATE',{dueAt:values.dueAt,actorId:uid()});
+ if(values.status==='SNOOZED'){
+  if(!values.snoozedUntil)throw Error('Choose when reminders should resume.');
+  updated=updateDocumentationTask(updated,'SNOOZE',{snoozedUntil:new Date(values.snoozedUntil).toISOString(),actorId:uid()});
+ }
+ else if(values.status!==task.status)updated=updateDocumentationTask(updated,'SET_STATUS',{status:values.status,actorId:uid()});
+  const existing=(db.documentationTasks||[]).find(item=>item.stableKey===task.stableKey);
+  if(existing)await writeRecord('documentationTasks',{...existing,...updated,updatedAt:stamp(),updatedBy:uid()},existing.id);
+  else{const {id,...record}=updated;await writeRecord('documentationTasks',{...record,createdBy:uid(),updatedBy:uid()},'')}
+  await syncDocumentationTaskRecords();
+  render();
+ });
+}
+function openReminderRule(){
+ if(!businessManager()){toast('Only a Business Owner can configure reminder rules.',true);return}
+ const taskKinds=['UPLOAD_DOCUMENT','REVERIFY_DOCUMENT','PORTAL_ACTION','STALE_PORTAL_UPDATE','SUBSIDY_ACTION'];
+ openModal('Create in-app reminder rule','Rules only create a local preview; there is no scheduled job or external message delivery.',`
+ ${input('name','Rule name','','text',true)}
+ ${select('triggerCode','Task trigger',taskKinds,'UPLOAD_DOCUMENT')}
+ ${select('recipientRole','Recipient',['OWNER','MANAGERS'],'OWNER')}
+ ${input('leadDays','Days before due date',2,'number',true,'min="0" max="30"')}
+ ${input('repeatDays','Repeat interval after due date',3,'number',true,'min="1" max="30"')}
+ ${select('enabled','Enabled',[{id:'true',name:'Enabled'},{id:'false',name:'Disabled'}],'true')}
+ `,async values=>{
+  const record={tenantId:tenantId(),name:values.name.trim(),triggerCode:values.triggerCode,recipientRole:values.recipientRole,leadDays:num(values.leadDays),repeatDays:num(values.repeatDays),channel:'IN_APP',enabled:values.enabled==='true',assignedTo:uid(),createdAt:stamp(),createdBy:uid(),updatedAt:stamp(),updatedBy:uid()};
+  if(!record.name)throw Error('Rule name is required.');
+  await writeRecord('reminderRules',record,'');
+  render();
+ });
+}
 function renderDashboard(){
  const leads=visible(db.leads),followups=visible(db.followups),quotes=visible(db.quotations),won=leads.filter(l=>l.stage==='Won');
  const pipeline=leads.filter(l=>!['Won','Lost','Junk'].includes(l.stage)),pipelineValue=pipeline.reduce((sum,lead)=>sum+amountOf(lead),0);
  const month=new Date().toISOString().slice(0,7),wonMonth=won.filter(lead=>(lead.updatedAt||lead.createdAt||'').slice(0,7)===month);
  const due=followups.filter(f=>normalizeFollowupStatus(f.status)==='Scheduled'&&f.dueDate<=today());
  const stuckSubsidies=planHasFeature('subsidies')?visible(db.subsidies).filter(x=>!['Disbursed','Rejected'].includes(x.status)&&x.applicationDate&&Date.now()-new Date(x.applicationDate+'T00:00:00').getTime()>45*86400000):[];
+ const documentationMetrics=deriveDocumentationMetrics({
+  projects:visible(db.installations||[]),
+  checklists:db.projectChecklists||[],
+  checklistItems:db.checklistItems||[],
+  portalApplications:db.portalApplications||[],
+  subsidyClaims:db.subsidyClaims||[]
+ });
  const renewalAlerts=planHasFeature('afterSales')?visible(db.amcs).filter(x=>x.status==='Active'&&x.expiryDate&&x.expiryDate<=isoOffset(30)):[];
  const openTickets=planHasFeature('afterSales')?visible(db.serviceTickets).filter(x=>!['Resolved','Closed'].includes(x.status)):[];
  const phase=STAGES.map((name,index)=>({name,count:leads.filter(lead=>lead.stage===name).length,color:['#4999d8','#a18adc','#68aec8','#e7b15d','#745db5','#ed955a','#159c85','#d65c61','#8357e8','#ed955a','#3bbd83','#ef625b','#9aa8b6'][index]}));
@@ -716,7 +887,8 @@ function renderDashboard(){
  const financeSummary=planHasFeature('payments')?`<div class="stat-grid">${displayCard('Total invoiced',money(financeInvoices.reduce((sum,invoice)=>sum+num(invoice.totalAmount),0)),'Issued financial documents','₹','blue')}${displayCard('Payments received',money(visible(db.payments).filter(payment=>['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),0)),'Confirmed payments','₹','green')}${displayCard('Outstanding',money(financeInvoices.reduce((sum,invoice)=>sum+invoiceOutstanding(invoice),0)),'Open invoice balances','◷','orange')}${displayCard('Overdue',money(financeOverdue.reduce((sum,invoice)=>sum+invoiceOutstanding(invoice),0)),'Past-due invoices','!','violet')}</div>`:'';
  const operationAlerts=`${planHasFeature('payments')?`<button class="text-link" data-page-go="invoices">${financeOverdue.length} overdue invoices · ${money(financeOverdue.reduce((sum,invoice)=>sum+invoiceOutstanding(invoice),0))} outstanding →</button><button class="text-link" data-page-go="invoices">${remindersDue.length} payment reminders due →</button>`:''}${planHasFeature('subsidies')?`<button class="text-link" data-page-go="subsidies">${stuckSubsidies.length} subsidy applications older than 45 days →</button>`:''}${planHasFeature('afterSales')?`<button class="text-link" data-page-go="afterSales">${renewalAlerts.length} AMC renewals due within 30 days →</button><button class="text-link" data-page-go="afterSales">${openTickets.length} open service tickets →</button>`:''}<button class="text-link" data-page-go="surveys">${visible(db.surveys).filter(x=>x.status!=='Completed').length} surveys not completed →</button>`;
  const operationsPanel=`<div class="panel pad"><div class="panel-head"><div><div class="panel-title">Operations & service alerts</div><div class="panel-subtitle">Workspace work requiring attention</div></div></div><div class="stage-list">${operationAlerts}</div><p class="privacy">In-app reminder indicators only; external email delivery is not configured.</p></div>`;
- return `<div class="stat-grid">${displayCard('Total enquiries',String(leads.length),'All leads in your workspace','♙','blue')}${displayCard('Open pipeline',money(pipelineValue),'Quoted value of open opportunities','₹','green')}${displayCard('Follow-ups due',String(due.length),'Pending today or overdue','◷','orange')}${displayCard('Deals won',String(won.length),`${wonMonth.length} marked won this month`,'✓','violet')}</div>${financeSummary}
+ const documentationCards=documentationEnabled()?`<div class="stat-grid documentation-dashboard-cards"><button class="stat-card" type="button" data-page-go="documentationTasks"><span class="stat-label">Active documented projects</span><strong>${documentationMetrics.activeDocumentedProjects}</strong><small>Open project checklists</small></button><button class="stat-card" type="button" data-page-go="documentationTasks"><span class="stat-label">Pending required documents</span><strong>${documentationMetrics.projectsWithPendingRequired}</strong><small>Distinct projects · required only</small></button><button class="stat-card" type="button" data-page-go="documentationTasks"><span class="stat-label">Awaiting authority action</span><strong>${documentationMetrics.projectsAwaitingAuthority}</strong><small>Applicable active applications</small></button><button class="stat-card" type="button" data-page-go="documentationTasks"><span class="stat-label">Closed documentation</span><strong>${documentationMetrics.closedDocumentationProjects}</strong><small>Closed checklists only</small></button><button class="stat-card" type="button" data-page-go="subsidies"><span class="stat-label">Pending subsidy claims</span><strong>${documentationMetrics.pendingSubsidyClaims}</strong><small>Claims, not project count or invoice credit</small></button></div>`:'';
+ return `<div class="stat-grid">${displayCard('Total enquiries',String(leads.length),'All leads in your workspace','♙','blue')}${displayCard('Open pipeline',money(pipelineValue),'Quoted value of open opportunities','₹','green')}${displayCard('Follow-ups due',String(due.length),'Pending today or overdue','◷','orange')}${displayCard('Deals won',String(won.length),`${wonMonth.length} marked won this month`,'✓','violet')}</div>${financeSummary}${documentationCards}
  <div class="dash-grid dashboard-overview-grid"><div class="dashboard-pipeline-stack"><div class="panel pad"><div class="panel-title">Sales pipeline</div><div class="panel-subtitle">Current opportunities by sales stage</div><div class="funnel">${phase.filter(stage=>stage.count>0).map(stage=>`<span style="flex:${stage.count};background:${stage.color}" title="${esc(stage.name)}: ${stage.count}"></span>`).join('')}</div><div class="stage-list">${phase.map(stage=>`<div class="stage-row"><span class="stage-name">${esc(stage.name)}</span><span class="track"><span class="fill" style="width:${stage.count/max*100}%;display:block;background:${stage.color}"></span></span><span class="stage-count">${stage.count}</span></div>`).join('')}</div></div>
  <div class="panel dashboard-upcoming"><div class="panel-head"><div><div class="panel-title">Upcoming actions</div><div class="panel-subtitle">Follow-ups requiring attention</div></div><button class="text-link" data-page-go="followups">View all →</button></div><div class="activity-list">${due.length?due.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)).slice(0,6).map(followup=>`<div class="activity"><div class="activity-icon">◷</div><div class="activity-copy"><strong>${esc(leadOf(followup.leadId)?.customerName||'Customer')} — ${esc(followup.type)}</strong><span>${esc(followup.notes||'Follow up with customer')}</span></div><time>${dateLabel(followup.dueDate)}</time></div>`).join(''):empty('You are caught up on follow-ups.')}</div></div></div><div class="dashboard-right-stack">${statusPanel}${teamPanel}${operationsPanel}</div></div>
  <div class="dash-grid dashboard-secondary-grid"><div class="panel"><div class="panel-head"><div><div class="panel-title">Recent leads</div><div class="panel-subtitle">Your newest solar opportunities</div></div><button class="text-link" data-page-go="leads">All leads →</button></div>${table(['Customer','Capacity','Status','Owner','Action'],latest.map(lead=>`<tr><td><strong>${esc(lead.customerName)}</strong><small>${esc(lead.city||'—')} · ${esc(lead.category)}</small></td><td>${fmtKw(lead.capacityKw)}</td><td>${tag(lead.stage)}</td><td>${userChip(lead.assignedTo)}</td><td><button class="cell-action" data-act="edit-lead" data-id="${esc(lead.id)}">View →</button></td></tr>`).join(''))}</div></div>`
@@ -1039,6 +1211,153 @@ function bindBomTemplateItemsEditor(root,initialItems){
  list.addEventListener('click',event=>{const button=event.target.closest('[data-remove-bom-template-item]');if(!button)return;items.splice(Number(button.dataset.removeBomTemplateItem),1);render()});
  root.querySelector('[data-add-bom-template-item]').addEventListener('click',()=>{items.push({id:`BOM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,productId:'',quantityMode:'Fixed',quantity:1,mandatory:true,displayOrder:items.length+1});render()});
  render()
+}
+function renderDocumentationConfiguration(){
+ if(!documentationEnabled()||!businessManager()){return '<div class="empty-state"><h2>Documentation configuration unavailable</h2><p>Enable the documentation feature for this tenant and sign in as the Business Owner.</p></div>'}
+ const tabs='<button class="btn '+(documentationTab==='types'?'primary':'subtle')+'" type="button" data-documentation-tab="types">Document Master</button><button class="btn '+(documentationTab==='workflows'?'primary':'subtle')+'" type="button" data-documentation-tab="workflows">Workflow Templates</button><button class="btn '+(documentationTab==='generation'?'primary':'subtle')+'" type="button" data-documentation-tab="generation">Generation Templates</button><button class="btn '+(documentationTab==='preview'?'primary':'subtle')+'" type="button" data-documentation-tab="preview">Resolve Preview</button>';
+ if(documentationTab==='types'){
+  const types=matching(db.documentationTypes||[],item=>[item.code,item.name,item.category,item.source,item.sensitivity].join(' '));
+  const rows=types.map(type=>`<tr><td><code>${esc(type.code)}</code></td><td>${esc(type.name)}</td><td>${esc(type.category)}</td><td>${esc((type.allowedMimeTypes||[]).join(', '))}</td><td>${esc(type.sensitivity)}</td><td>${esc(type.source)}</td><td>${type.active?'Active':'Archived'}</td><td><button class="cell-action" data-edit-document-type="${esc(type.id)}">Edit</button>${type.active?`<button class="cell-action" data-archive-document-type="${esc(type.id)}">Archive</button>`:''}</td></tr>`).join('');
+  return `<div class="panel"><div class="panel-title">Documentation configuration</div><div class="config-tabs">${tabs}<button class="btn primary" type="button" data-new-document-type>+ Add document type</button></div></div><section class="panel"><div class="table-top"><div><div class="panel-title">Document Master</div><div class="panel-subtitle">Stable tenant codes and permitted file requirements.</div></div></div>${table(['Code','Name','Category','Allowed MIME types','Sensitivity','Source','Status','Action'],rows)}</section>`;
+ }
+ if(documentationTab==='preview'){
+  return `<div class="panel"><div class="panel-title">Documentation configuration</div><div class="config-tabs">${tabs}</div></div>${renderDocumentationPreview()}`;
+ }
+ if(documentationTab==='generation'){
+  const templates=matching(db.documentTemplates||[],item=>[item.name,item.documentTypeCode,item.locale,item.status].join(' '));
+  const rows=templates.map(template=>`<tr><td>${esc(template.name)}</td><td><code>${esc(template.documentTypeCode)}</code></td><td>v${num(template.versionNo)}</td><td>${esc(template.locale||'en')}</td><td>${esc(template.status)}</td><td>${(template.fieldSchema||[]).length}</td><td>${template.status==='DRAFT'?`<button class="cell-action" data-edit-generation-template="${esc(template.id)}">Edit</button><button class="cell-action" data-publish-generation-template="${esc(template.id)}">Publish</button>`:`<button class="cell-action" data-clone-generation-template="${esc(template.id)}">Clone</button>`}</td></tr>`).join('');
+  return `<div class="panel"><div class="panel-title">Documentation configuration</div><div class="config-tabs">${tabs}<button class="btn primary" type="button" data-new-generation-template>+ Add template</button></div></div><section class="panel"><div class="table-top"><div><div class="panel-title">Versioned generation templates</div><div class="panel-subtitle">Internal installer-generated documents only. Authority approvals, portal acknowledgements and certificates cannot be generated here.</div></div></div><div class="info-note">Templates use fixed allowlisted fields and inert markup. Generated output is previewed for browser print; production PDF storage is unavailable until a trusted backend and private file storage are deployed.</div>${table(['Template','Document type','Version','Locale','Status','Fields','Action'],rows)}</section>`;
+ }
+ const templates=matching(db.workflowTemplates||[],item=>[item.name,item.discomId,item.customerCategory,item.systemType,item.schemeCode,item.lifecycle].join(' '));
+ const rows=templates.map(template=>{
+  const rules=(db.workflowRules||[]).filter(rule=>rule.templateVersionId===template.id);
+  return `<tr><td>${esc(template.name)}</td><td>v${num(template.version)}</td><td>${esc(template.lifecycle)}</td><td>${esc(template.discomId||'All DISCOMs')}</td><td>${esc(template.customerCategory||'Any')}</td><td>${esc(template.systemType||'Any')}</td><td>${esc(template.schemeCode||'Any')}</td><td>${esc(template.priority)}</td><td>${template.effectiveFrom||'—'}${template.effectiveTo?' → '+template.effectiveTo:''}</td><td>${rules.length}</td><td><button class="cell-action" data-edit-workflow="${esc(template.id)}">${template.lifecycle==='PUBLISHED'?'View':'Edit'}</button>${template.lifecycle==='DRAFT'?`<button class="cell-action" data-add-workflow-rule="${esc(template.id)}">Add rule</button><button class="cell-action" data-publish-workflow="${esc(template.id)}">Publish</button><button class="cell-action" data-clone-workflow="${esc(template.id)}">Clone</button>`:''}${template.lifecycle==='PUBLISHED'?`<button class="cell-action" data-clone-workflow="${esc(template.id)}">Clone</button><button class="cell-action" data-archive-workflow="${esc(template.id)}">Archive</button>`:''}</td></tr>`;
+ }).join('');
+ return `<div class="panel"><div class="panel-title">Documentation configuration</div><div class="config-tabs">${tabs}<button class="btn primary" type="button" data-new-workflow>+ Add workflow</button></div></div><section class="panel"><div class="table-top"><div><div class="panel-title">Workflow Templates</div><div class="panel-subtitle">Published versions are immutable. Clone to create a new draft version.</div></div></div>${table(['Name','Version','Lifecycle','DISCOM','Customer','System','Scheme','Priority','Effective','Rules','Action'],rows)}</section>`;
+}
+function openGenerationTemplate(existing=null,clone=false){
+ if(!businessManager()){toast('Only a Business Owner can manage generation templates.',true);return}
+ if(existing?.status==='PUBLISHED'&&!clone){toast('Published template versions are immutable. Clone to create a new draft.',true);return}
+ const source=clone?{...existing,id:'',name:`${existing.name} copy`,versionNo:num(existing.versionNo)+1,status:'DRAFT'}:existing||{versionNo:1,status:'DRAFT',locale:'en',fieldSchema:[]};
+ const docTypes=(db.documentationTypes||[]).filter(type=>type.active&&type.source==='GENERATED'&&GENERATABLE_DOCUMENT_CODES.includes(type.code));
+ const fields=JSON.stringify(source.fieldSchema||[{path:'customer.name',requirement:'REQUIRED'},{path:'project.capacity_kw',requirement:'OPTIONAL'}],null,2);
+ openModal(clone?'Clone generation template':'Create generation template','Use JSON field mappings with only approved paths and REQUIRED or OPTIONAL requirements.',`
+ ${input('name','Template name',source.name||'','text',true)}
+ ${select('documentTypeCode','Generated document type',docTypes.map(type=>({id:type.code,name:`${type.name} (${type.code})`})),source.documentTypeCode||'',true)}
+ ${input('versionNo','Version',source.versionNo||1,'number',true)}
+ ${input('locale','Locale',source.locale||'en','text',true)}
+ ${textarea('templateMarkup','Template markup',source.templateMarkup||'<h1>Installation report</h1><p>{{customer.name}}</p><p>Capacity: {{project.capacity_kw}} kW</p>')}
+ ${textarea('fieldSchema','Field schema JSON',fields)}
+ `,async values=>{
+  let fieldSchema;
+  try{fieldSchema=JSON.parse(values.fieldSchema)}catch{throw Error('Field schema must be valid JSON.')}
+  const docType=docTypes.find(type=>type.code===values.documentTypeCode);
+  const record={...(clone?{}:existing||{}),name:values.name,documentTypeCode:values.documentTypeCode,documentTypeId:docType?.id||'',versionNo:num(values.versionNo),locale:values.locale,templateMarkup:values.templateMarkup,fieldSchema,status:'DRAFT',tenantId:tenantId(),assignedTo:uid(),updatedAt:stamp(),updatedBy:uid()};
+  validateDocumentTemplate(record,docType);
+  if(!existing||clone){record.createdAt=stamp();record.createdBy=uid()}
+  await writeRecord('documentTemplates',record,clone?'':existing?.id);
+  toast(clone?'Generation template cloned.':'Generation template draft saved.');
+  await refresh();
+ });
+}
+function renderDocumentationPreview(){
+ const state=window.__documentationPreviewState||{state:'Tamil Nadu',discomId:'TANGEDCO',customerCategory:'Residential',systemType:'On-grid',schemeCode:'PM_SURYA_GHAR',capacityKw:3};
+ const resolution=resolveWorkflowTemplate(db.workflowTemplates||[],state,today());
+ const template=resolution.template;
+ const rules=template?(db.workflowRules||[]).filter(rule=>rule.templateVersionId===template.id).sort((a,b)=>num(a.sortOrder)-num(b.sortOrder)):[];
+ const reasonRows=rules.map(rule=>{
+  const evaluation=evaluateRuleCondition(rule,state);
+  const documentType=(db.documentationTypes||[]).find(type=>type.id===rule.documentTypeId);
+  return `<tr><td>${esc(rule.stageCode)}</td><td>${esc(documentType?.name||rule.documentTypeId)}</td><td>${esc(rule.requirement)}</td><td>${evaluation.matches===null?'NEEDS_CONFIGURATION':evaluation.matches?'APPLICABLE':'NOT APPLICABLE'}</td><td>${esc(evaluation.reason)}</td></tr>`;
+ }).join('');
+ return `<section class="panel"><div class="panel-title">Resolve template preview</div><div class="grid four">${input('previewState','State',state.state)}${input('previewDiscom','DISCOM',state.discomId)}${select('previewCustomerCategory','Customer category',['Residential','Commercial','Industrial','Agricultural'],state.customerCategory)}${select('previewSystemType','System type',['On-grid','Off-grid','Hybrid'],state.systemType)}${input('previewSchemeCode','Scheme code',state.schemeCode)}${input('previewCapacityKw','Capacity (kW)',state.capacityKw,'number')}</div><div class="head-actions" style="margin-top:12px"><button class="btn primary" type="button" data-run-documentation-preview>Resolve preview</button></div><div class="info-note"><strong>${esc(resolution.status)}</strong> · ${esc(resolution.reason)}${template?` · Template: ${esc(template.name)} v${num(template.version)}`:''}</div>${table(['Stage','Document','Requirement','Result','Reason'],reasonRows||'<tr><td colspan="5">No resolved rules.</td></tr>')}</section>`;
+}
+function openDocumentType(existing=null){
+ if(!businessManager()){toast('Only a Business Owner can configure documentation.',true);return}
+ const source=existing||{category:'Customer',source:'UPLOAD',allowedMimeTypes:['application/pdf','image/jpeg','image/png'],maxBytes:10485760,sensitivity:'NORMAL',active:true};
+ openModal(existing?'Edit document type':'Create document type','Document codes are stable and archived types remain readable in history.',`
+ ${input('code','Stable code',source.code||'','text',true)}
+ ${input('name','Name',source.name||'','text',true)}
+ ${textarea('description','Description',source.description||'')}
+ ${select('category','Category',DOCUMENT_CATEGORIES,source.category||'Customer')}
+ ${input('allowedMimeTypes','Allowed MIME types',(source.allowedMimeTypes||[]).join(', '),'text',true)}
+ ${input('maxBytes','Maximum bytes',source.maxBytes||10485760,'number',true)}
+ ${select('sensitivity','Sensitivity',DOCUMENT_SENSITIVITY,source.sensitivity||'NORMAL')}
+ ${select('source','Source',DOCUMENT_SOURCES,source.source||'UPLOAD')}
+ ${select('active','Status',['true','false'],String(source.active!==false))}
+ `,async values=>{
+  const record={...(existing||{}),code:values.code,name:values.name,description:values.description,category:values.category,allowedMimeTypes:values.allowedMimeTypes.split(',').map(value=>value.trim()).filter(Boolean),maxBytes:num(values.maxBytes),sensitivity:values.sensitivity,source:values.source,active:values.active==='true',tenantId:tenantId(),updatedAt:stamp(),updatedBy:uid()};
+  validateDocumentType({...record,id:existing?.id},db.documentationTypes||[]);
+  if(!existing){record.createdAt=stamp();record.createdBy=uid()}
+  await writeRecord('documentationTypes',record,existing?.id);
+  toast(existing?'Document type updated.':'Document type created.');
+  await refresh();render();
+ });
+}
+function openWorkflowTemplate(existing=null,clone=false){
+ if(!businessManager()){toast('Only a Business Owner can configure workflows.',true);return}
+ const source=clone?{...existing,id:'',name:`${existing?.name||'Workflow'} copy`,version:num(existing?.version||1)+1,lifecycle:'DRAFT',effectiveFrom:'',effectiveTo:''}:existing||{version:1,lifecycle:'DRAFT',priority:0,isTenantDefault:false};
+ if(existing?.lifecycle==='PUBLISHED'&&!clone){
+  openModal(`Workflow ${source.name} v${source.version}`,'Published versions are immutable. Archive or clone this version.',`<div class="info-note">${table(['Lifecycle','DISCOM','Customer','System','Scheme','Priority','Effective'],`<tr><td>${esc(source.lifecycle)}</td><td>${esc(source.discomId||'All')}</td><td>${esc(source.customerCategory||'Any')}</td><td>${esc(source.systemType||'Any')}</td><td>${esc(source.schemeCode||'Any')}</td><td>${esc(source.priority)}</td><td>${esc(source.effectiveFrom||'—')} - ${esc(source.effectiveTo||'—')}</td></tr>`)} </div>`,async()=>{},null);
+  return;
+ }
+ openModal(clone?'Clone workflow':'Create or edit workflow','Draft rules use whitelisted project fields and do not execute code.',`
+ ${input('name','Name',source.name||'','text',true)}
+ ${input('version','Version',source.version||1,'number',true)}
+ ${select('lifecycle','Lifecycle',WORKFLOW_LIFECYCLES,source.lifecycle||'DRAFT')}
+ ${input('discomId','DISCOM ID (optional)',source.discomId||'')}
+ ${select('customerCategory','Customer category',['','Residential','Commercial','Industrial','Agricultural'],source.customerCategory||'')}
+ ${select('systemType','System type',['','On-grid','Off-grid','Hybrid'],source.systemType||'')}
+ ${input('schemeCode','Scheme code (optional)',source.schemeCode||'')}
+ ${input('minCapacityKw','Minimum capacity kW',source.minCapacityKw??'','number')}
+ ${input('maxCapacityKw','Maximum capacity kW',source.maxCapacityKw??'','number')}
+ ${input('priority','Priority',source.priority||0,'number',true)}
+ ${select('isTenantDefault','Explicit tenant default',['false','true'],String(source.isTenantDefault===true))}
+ ${input('effectiveFrom','Effective from',source.effectiveFrom||'','date')}
+ ${input('effectiveTo','Effective to',source.effectiveTo||'','date')}
+ `,async values=>{
+  const record={...(clone?{}:existing||{}),name:values.name,version:num(values.version),lifecycle:values.lifecycle,discomId:values.discomId.trim(),customerCategory:values.customerCategory,systemType:values.systemType,schemeCode:values.schemeCode.trim(),minCapacityKw:values.minCapacityKw===''?null:num(values.minCapacityKw),maxCapacityKw:values.maxCapacityKw===''?null:num(values.maxCapacityKw),priority:num(values.priority),isTenantDefault:values.isTenantDefault==='true',effectiveFrom:values.effectiveFrom,effectiveTo:values.effectiveTo,tenantId:tenantId(),updatedAt:stamp(),updatedBy:uid()};
+  validateWorkflowTemplate(record,db.workflowTemplates||[]);
+  if(record.lifecycle==='PUBLISHED'&&!(db.workflowRules||[]).some(rule=>rule.templateVersionId===existing?.id))throw Error('Add at least one workflow rule before publishing.');
+  if(record.lifecycle==='PUBLISHED'&&record.effectiveFrom=== '')throw Error('Published workflows require an effective-from date.');
+  if(!existing||clone){record.createdAt=stamp();record.createdBy=uid()}
+  await writeRecord('workflowTemplates',record,clone?'':existing?.id);
+  if(clone&&(source.id||existing)){const newId=db.workflowTemplates.find(item=>item.name===record.name&&item.createdBy===uid())?.id;void newId}
+  toast(clone?'Workflow draft cloned.':'Workflow draft saved.');
+  await refresh();render();
+ });
+}
+function openWorkflowRule(template){
+ if(!businessManager()){toast('Only a Business Owner can configure workflow rules.',true);return}
+ if(template.lifecycle==='PUBLISHED'){toast('Published workflow rules are immutable. Clone the workflow to create a draft.',true);return}
+ openModal('Create workflow rule','Rules use only whitelisted project fields and the selected document type.',`
+ ${select('documentTypeId','Document type',(db.documentationTypes||[]).filter(type=>type.active).map(type=>({id:type.id,name:type.name+' ('+type.code+')'})),'',true)}
+ ${select('stageCode','Lifecycle stage',RULE_STAGES,'')}
+ ${select('requirement','Requirement',RULE_REQUIREMENTS,'REQUIRED')}
+ ${select('operator','Condition operator',['','equals','in','range','isKnown'],'')}
+ ${input('conditionField','Condition field','')}
+ ${input('conditionValue','Condition value','')}
+ ${select('assignedRole','Assigned role',RULE_ASSIGNED_ROLES,'documentation_executive')}
+ ${select('reviewRequired','Review required',['true','false'],'true')}
+ ${input('dueOffsetDays','Due offset days',0,'number',true)}
+ ${input('anchorEvent','Anchor event','PROJECT_CREATED','text',true)}
+ ${input('sortOrder','Sort order',10,'number',true)}
+ ${select('allowWaiver','Allow waiver',['false','true'],'false')}
+ ${select('allowMultiple','Allow multiple',['false','true'],'false')}
+ `,async values=>{
+  let condition=null;
+  if(values.operator){
+   let parsed=values.conditionValue;
+   if(values.operator==='in')parsed=values.conditionValue.split(',').map(value=>value.trim()).filter(Boolean);
+   if(values.operator==='range'){const parts=values.conditionValue.split(',').map(value=>num(value.trim()));if(parts.length!==2)throw Error('Range value must be minimum,maximum.');parsed=parts}
+   condition={field:values.conditionField,operator:values.operator,value:parsed};
+  }
+  const record={templateVersionId:template.id,documentTypeId:values.documentTypeId,stageCode:values.stageCode,requirement:values.requirement,condition,assignedRole:values.assignedRole,reviewRequired:values.reviewRequired==='true',dueOffsetDays:num(values.dueOffsetDays),anchorEvent:values.anchorEvent,sortOrder:num(values.sortOrder),allowWaiver:values.allowWaiver==='true',allowMultiple:values.allowMultiple==='true',tenantId:tenantId(),createdAt:stamp(),updatedAt:stamp(),createdBy:uid(),updatedBy:uid()};
+  validateWorkflowRule(record);
+  await writeRecord('workflowRules',record,'');
+  toast('Workflow rule added.');
+  await refresh();render();
+ });
 }
 function renderQuotationConfiguration(){
  const group=CONFIGURATION_GROUPS.find(item=>item.id===quotationConfigTab)||CONFIGURATION_GROUPS[1];
@@ -1785,7 +2104,7 @@ async function saveMaterialMasterQuotation(){
  if(data.status!=='Pending Approval')printQuote(id)
 }
 function progress(project){if(project&&Array.isArray(project.milestones))return Math.round(project.milestones.filter(item=>item.status==='Completed').length/INSTALLSTATUS.length*100);const stage=INSTALLSTATUS.indexOf(typeof project==='string'?project:project?.status);return Math.round((Math.max(0,stage)+1)/INSTALLSTATUS.length*100)}
-function renderInstallations(){let rows=matching(visible(db.installations),p=>[leadOf(p.leadId)?.customerName,p.installer,p.status].join(' '));return `<div class="stat-grid">${displayCard('Total projects',String(rows.length),'Confirmed installations','▧','blue')}${displayCard('Capacity booked',fmtKw(rows.reduce((s,p)=>s+num(p.capacityKw),0)),'Combined solar capacity','☀','green')}${displayCard('Commissioned',String(rows.filter(p=>p.status==='Handover').length),'Ready or delivered','✓','violet')}${displayCard('In progress',String(rows.filter(p=>p.status!=='Handover').length),'Active installation jobs','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Project delivery tracker</div><div class="panel-subtitle">Ten milestones from material procurement to customer handover</div></div>${filterBar('Search projects...',INSTALLSTATUS,'All phases')}</div>${table(['Project','Capacity','EPC / Installer','Target date','Progress','Stage','Action'],rows.map(p=>{const lead=leadOf(p.leadId);return `<tr><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(lead?.city||'')}</small><small>${phoneLink(lead?.phone)}</small></td><td>${fmtKw(p.capacityKw)}</td><td>${esc(p.installer||'Not assigned')}</td><td>${dateLabel(p.targetDate)}</td><td><span class="progress-track"><i style="width:${progress(p)}%"></i></span>${progress(p)}%</td><td>${tag(p.status)}</td><td><button class="cell-action" data-act="edit-installation" data-id="${esc(p.id)}">Update →</button></td></tr>`}).join(''))}</div>`}
+function renderInstallations(){let rows=matching(visible(db.installations),p=>[leadOf(p.leadId)?.customerName,p.installer,p.status].join(' '));return `<div class="stat-grid">${displayCard('Total projects',String(rows.length),'Confirmed installations','▧','blue')}${displayCard('Capacity booked',fmtKw(rows.reduce((s,p)=>s+num(p.capacityKw),0)),'Combined solar capacity','☀','green')}${displayCard('Commissioned',String(rows.filter(p=>p.status==='Handover').length),'Ready or delivered','✓','violet')}${displayCard('In progress',String(rows.filter(p=>p.status!=='Handover').length),'Active installation jobs','◷','orange')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Project delivery tracker</div><div class="panel-subtitle">Ten milestones from material procurement to customer handover</div></div>${filterBar('Search projects...',INSTALLSTATUS,'All phases')}</div>${table(['Project','Capacity','EPC / Installer','Target date','Progress','Stage','Action'],rows.map(p=>{const lead=leadOf(p.leadId);return `<tr><td><strong>${esc(lead?.customerName||'—')}</strong><small>${esc(lead?.city||'')}</small><small>${phoneLink(lead?.phone)}</small></td><td>${fmtKw(p.capacityKw)}</td><td>${esc(p.installer||'Not assigned')}</td><td>${dateLabel(p.targetDate)}</td><td><span class="progress-track"><i style="width:${progress(p)}%"></i></span>${progress(p)}%</td><td>${tag(p.status)}</td><td><button class="cell-action" data-act="edit-installation" data-id="${esc(p.id)}">Update</button><button class="cell-action" data-act="documentation-installation" data-id="${esc(p.id)}">Documentation</button></td></tr>`}).join(''))}</div>`}
 function invoicePaid(invoice){return (db.payments||[]).filter(payment=>payment.invoiceId===invoice.id&&['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))).reduce((sum,payment)=>sum+num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),0)}
 function nextPaymentAmountForEdit(payment){
  const milestone=(db.paymentMilestones||[]).find(item=>item.id===payment.milestoneId);
@@ -1844,6 +2163,15 @@ function renderPayments(){
 function featureRows(col,kind,heading,subheading,columns,searchOf){
  const rows=matching(visible(db[col]),item=>[leadOf(item.leadId)?.customerName||'',searchOf(item),personOf(item.assignedTo)].join(' '));
  return `<div class="panel"><div class="table-top"><div><div class="panel-title">${heading} <span class="muted-small">(${rows.length})</span></div><div class="panel-subtitle">${subheading}</div></div>${filterBar('Search records...',col==='inventory'?[]:statusOptions(col))}</div>${table([...columns.map(c=>c.label),'Action'],rows.map(item=>`<tr>${columns.map(c=>`<td>${c.render?c.render(item):esc(item[c.key]||'—')}</td>`).join('')}<td>${kind==='inventory'?`<button class="cell-action" data-stock-item="${esc(item.id)}">Issue / receive</button>`:''}<button class="cell-action" data-act="edit-${kind}" data-id="${esc(item.id)}">Update</button></td></tr>`).join(''))}</div>`;
+}
+function renderSubsidyPortfolio(){
+ const claims=visible(db.subsidyClaims||[]).map(claim=>({...claim,status:deriveSubsidyStatus(claim,db.subsidyReceipts||[])})),rows=matching(claims,claim=>[leadOf(claim.leadId)?.customerName||'',claim.schemeCode,claim.status,claim.eligibilityStatus].join(' '));
+ const summarize=claim=>summarizeSubsidyClaim(claim,db.subsidyReceipts||[]);
+ const active=claims.filter(claim=>!['CREDITED','REJECTED','CANCELLED','NOT_APPLICABLE'].includes(deriveSubsidyStatus(claim,db.subsidyReceipts||[])));
+ const approvedUnpaid=claims.filter(claim=>deriveSubsidyStatus(claim,db.subsidyReceipts||[])==='APPROVED');
+ const partial=claims.filter(claim=>deriveSubsidyStatus(claim,db.subsidyReceipts||[])==='PARTIALLY_CREDITED');
+ const credited=claims.filter(claim=>deriveSubsidyStatus(claim,db.subsidyReceipts||[])==='CREDITED');
+ return `<div class="stat-grid">${displayCard('Active claims',String(active.length),'Separate subsidy claims','▤','blue')}${displayCard('Approved, unpaid',String(approvedUnpaid.length),'Awaiting first receipt','◷','orange')}${displayCard('Partial receipts',String(partial.length),'Open approved balances','!','violet')}${displayCard('Fully credited',String(credited.length),'Confirmed receipt evidence','✓','green')}</div><div class="panel"><div class="table-top"><div><div class="panel-title">Subsidy claims</div><div class="panel-subtitle">Manual eligibility and claim tracking. Values are not invoice credits or promises of approval.</div></div>${filterBar('Search customer, scheme or status...',SUBSIDY_CLAIM_STATUSES,'All statuses')}</div>${table(['Project / customer','Scheme','Eligibility','Expected (estimate)','Approved','Received','Outstanding','Status','Action'],rows.map(claim=>{const amount=summarize(claim),status=deriveSubsidyStatus(claim,db.subsidyReceipts||[]);return `<tr><td><strong>${esc(leadOf(claim.leadId)?.customerName||'—')}</strong><small>${esc(claim.projectId||'')}</small></td><td>${esc(claim.schemeCode)}</td><td>${esc(claim.eligibilityStatus)}</td><td>${claim.expectedAmount==null?'—':money(claim.expectedAmount)}</td><td>${claim.approvedAmount==null?'—':money(claim.approvedAmount)}</td><td>${money(amount.receivedAmount)}</td><td>${amount.outstandingAmount==null?'Unknown':money(amount.outstandingAmount)}${amount.overpayment?' · Review overpayment':''}</td><td>${tag(status)}</td><td><button class="cell-action" data-open-subsidy-claim="${esc(claim.projectId)}">Project claims</button></td></tr>`}).join(''))}<p class="privacy">Restricted evidence is not exposed here; bank account details are not stored in claim or receipt records. Subsidy balances never change invoices, customer payments or vendor revenue.</p></div>`;
 }
 function statusOptions(col){return ({surveys:SURVEY_STAGES,subsidies:SUBSIDY_STAGES,loans:LOAN_STAGES,amcs:['Active','Expired','Cancelled'],serviceTickets:TICKET_STATUSES})[col]||[]}
 function panelsRequiredForProduct(product){const solarCapacityKw=num(product.solarCapacityKw),panelCapacityWp=num(product.panelCapacityWp);return solarCapacityKw>0&&panelCapacityWp>0?Math.ceil(solarCapacityKw*1000/panelCapacityWp):null}
@@ -2022,7 +2350,7 @@ function openGlobalSearchResult(type,id){
  if(!target||!record){toast('Record not found',true);return}
  closeGlobalSearch();$('#global-search-input').value='';goPage(target.page);target.kind?target.open(target.kind,record):target.open(record)
 }
-function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(['quotations','quotationConfig'].includes(p)?'Quotation features are no longer available.':p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();currentPage=p;persistCurrentPage();searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');render();window.scrollTo({top:0,behavior:'smooth'})}
+function goPage(p){if(!PAGES[p])return;if(!featurePageAllowed(p)){toast(['quotations','quotationConfig'].includes(p)?'Quotation features are no longer available.':p==='subscription'?`${PAGES[p][0]} is available only to a Super Admin.`:p==='salesTeam'||p==='projectTeam'?'You do not have permission to manage this team.':`${workspacePlan().name} does not include ${PAGES[p][0]}.`,true);return}closeGlobalSearch();currentPage=p;persistCurrentPage();searchText='';selectedFilter='';$('#sidebar').classList.remove('open');$('#mobile-overlay').classList.add('hidden');if(p==='documentationTasks'&&(isDemo||elevated()))syncDocumentationTaskRecords().then(render).catch(error=>{toast(error.message||'Unable to synchronize documentation tasks.',true);render()});render();window.scrollTo({top:0,behavior:'smooth'})}
 function input(name,label,val='',type='text',required=false,extra=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${required?'required':''} ${extra}></label>`}
 function select(name,label,options,current,required=true){return `<label>${label}<select name="${name}" ${required?'required':''}>${options.map(x=>{let val=typeof x==='string'?x:x.id;let txt=typeof x==='string'?x:x.name;return `<option value="${esc(val)}" ${String(val)===String(current)?'selected':''}>${esc(txt)}</option>`}).join('')}</select></label>`}
 function textarea(name,label,val=''){return `<label class="full">${label}<textarea name="${name}">${esc(val)}</textarea></label>`}
@@ -2547,6 +2875,409 @@ function openQuote(existing,revision=false,initialValues=null){
  previousButton.addEventListener('click',()=>showStep(Math.max(1,activeStep-1)));
  showStep(1)
 }
+function openDocumentUploadModal(item){
+ const documentType=(db.documentationTypes||[]).find(type=>type.id===item.documentTypeId);
+ if(!documentType){toast('Document type is missing or archived.',true);return}
+ openModal(`Upload · ${documentType.name}`,'Private document upload. Live storage integration is required before production use.',`
+ <div class="full info-note">Allowed: ${(documentType.allowedMimeTypes?.length?documentType.allowedMimeTypes:DEFAULT_ALLOWED_MIME_TYPES).join(', ')}. Maximum ${Math.round(num(documentType.maxBytes||DEFAULT_MAX_DOCUMENT_BYTES)/1048576)} MB.</div>
+ <label class="full">File<input name="file" type="file" required accept="${esc((documentType.allowedMimeTypes||DEFAULT_ALLOWED_MIME_TYPES).join(','))}"></label>
+ ${textarea('notes','Upload notes')}
+ `,async values=>{
+  if(!isDemo)throw Error('Live private object storage is not configured. Configure a trusted upload, scan and signed-download service before uploading.');
+  const file=values.file;
+  if(!(file instanceof File))throw Error('Choose a file.');
+  const grant=initiateDocumentUpload(documentType,{filename:file.name,size:file.size,mime:file.type},tenantId(),uid(),DEFAULT_MAX_DOCUMENT_BYTES);
+  db.uploadGrants.push({...grant,itemId:item.id,notes:String(values.notes||'').trim(),storageStatus:'PENDING'});
+  const buffer=await file.arrayBuffer();
+  const bytes=new Uint8Array(buffer);
+  validateActualFileSignature(bytes,file.type);
+  const sha256=await sha256Hex(buffer);
+  const priorCurrent=(db.documentVersions||[]).filter(row=>row.itemId===item.id&&row.current).sort((a,b)=>num(b.versionNo)-num(a.versionNo))[0]||null;
+  for(const existing of (db.documentVersions||[]).filter(row=>row.itemId===item.id&&row.current))existing.current=false;
+  let version=finalizeDocumentVersion({...grant,status:'PENDING'},file.type,file.size,sha256,(db.documentVersions||[]).filter(row=>row.itemId===item.id));
+  if(priorCurrent)version.supersedesId=priorCurrent.id;
+  version={...version,itemId:item.id,attachmentGroupId:`AG-${item.id}`,current:true};
+  version=applyScanResult(version,'CLEAN');
+  db.documentVersions.push(version);
+  const updated=transitionChecklistItem(item, item.status==='VERIFIED'?'REPLACE':'UPLOAD',{expectedVersion:item.version});
+  updated.status=item.ruleSnapshot?.reviewRequired===false?'VERIFIED':'UNDER_REVIEW';
+  updated.attachments=[...(item.attachments||[]),{versionId:version.id,filename:version.originalFilename,sha256:version.sha256,scanStatus:'CLEAN'}];
+  updated.updatedAt=stamp();updated.updatedBy=uid();Object.assign(item,updated);
+  await createHistory({recordType:'project',recordId:item.checklistId,event:'Document uploaded',comment:`${documentType.name}: clean scan; awaiting review`});
+  saveDemo();
+  toast('Upload finalized and clean-scan ready.');
+ });
+}
+async function initializeProjectDocumentation(project, reconcile=false){
+ if(!documentationEnabled())throw Error('Documentation configuration is disabled for this tenant.');
+ const existing=(db.projectChecklists||[]).find(checklist=>checklist.projectId===project.id);
+ if(existing&&!reconcile)return existing;
+ const lead=leadOf(project.leadId)||{},survey=(db.surveys||[]).find(item=>item.leadId===project.leadId)||{};
+ const quotation=(db.quotations||[]).find(item=>item.id===project.quotationId)||{};
+ const resolution=resolveProjectChecklist(project,lead,survey,quotation,db.workflowTemplates||[],db.workflowRules||[],db.documentationTypes||[],new Date());
+ const checklist={
+  id:existing?.id||`CL-${project.id}`,
+  tenantId:tenantId(),projectId:project.id,
+  workflowVersionId:resolution.workflowVersionId,
+  snapshotAttributes:resolution.snapshotAttributes,
+  resolutionStatus:resolution.resolutionStatus,
+  createdFromEvent:'PROJECT_CREATED',
+  createdAt:existing?.createdAt||stamp(),updatedAt:stamp(),createdBy:existing?.createdBy||uid(),
+  version:Number(existing?.version||1)+(reconcile?1:0)
+ };
+ const existingItems=(db.checklistItems||[]).filter(item=>item.checklistId===checklist.id);
+ const preview=reconcileChecklistItems(existingItems,resolution.items);
+ if(isDemo){
+  const index=(db.projectChecklists||[]).findIndex(item=>item.projectId===project.id);
+  if(index>=0)db.projectChecklists[index]=checklist;else db.projectChecklists.push(checklist);
+  for(const removal of preview.removals){
+   const row=(db.checklistItems||[]).find(item=>item.id===removal.id);
+   if(row)Object.assign(row,{status:'NOT_APPLICABLE',superseded:true,updatedAt:stamp(),version:num(row.version||1)+1});
+  }
+  for(const item of [...preview.additions]){
+   if(!(db.checklistItems||[]).some(row=>row.stableKey===item.stableKey)){
+    db.checklistItems.push({...item,checklistId:checklist.id,tenantId:tenantId(),assignedTo:item.ownerUserId||'',createdAt:stamp(),updatedAt:stamp(),createdBy:uid()});
+   }
+  }
+  for(const change of preview.changes){
+   const row=(db.checklistItems||[]).find(item=>item.id===change.existing.id||item.stableKey===change.resolved.stableKey);
+   if(row)Object.assign(row,{ruleSnapshot:change.resolved.ruleSnapshot,documentTypeId:change.resolved.documentTypeId,stage:change.resolved.stage,requirement:change.resolved.requirement,updatedAt:stamp(),version:num(row.version||1)+1});
+  }
+  saveDemo();
+ }else{
+  const batch=fb.api.writeBatch(fb.store);
+  batch.set(fb.api.doc(fb.store,'projectChecklists',checklist.id),checklist,{merge:true});
+  for(const removal of preview.removals){
+   batch.update(fb.api.doc(fb.store,'checklistItems',removal.id),{status:'NOT_APPLICABLE',superseded:true,updatedAt:stamp(),version:num(removal.version||1)+1});
+  }
+  for(const item of preview.additions){
+   batch.set(fb.api.doc(fb.store,'checklistItems',item.id),{...item,checklistId:checklist.id,tenantId:tenantId(),assignedTo:'',createdAt:stamp(),updatedAt:stamp(),createdBy:uid()},{merge:true});
+  }
+  for(const change of preview.changes){
+   batch.update(fb.api.doc(fb.store,'checklistItems',change.existing.id),{ruleSnapshot:change.resolved.ruleSnapshot,documentTypeId:change.resolved.documentTypeId,stage:change.resolved.stage,requirement:change.resolved.requirement,updatedAt:stamp(),version:num(change.existing.version||1)+1});
+  }
+  await batch.commit();
+  await refresh();
+ }
+ await createHistory({recordType:'project',recordId:project.id,event:reconcile?'Documentation checklist reconciled':'Documentation checklist created',comment:resolution.reason});
+ return checklist;
+}
+function openProjectDocumentation(project){
+ if(!project||!documentationEnabled()){toast('Documentation is unavailable for this project.',true);return}
+ let checklist=(db.projectChecklists||[]).find(item=>item.projectId===project.id);
+ if(!checklist){
+  initializeProjectDocumentation(project).then(()=>openProjectDocumentation(project)).catch(error=>toast(error.message||'Unable to initialize checklist.',true));
+  return;
+ }
+ const items=(db.checklistItems||[]).filter(item=>item.checklistId===checklist.id);
+ const readiness=calculateChecklistReadiness(items);
+ const lead=leadOf(project.leadId)||{};
+ const itemStatusFilter=String(documentationItemFilter||'ALL');
+ const filtered=items.filter(item=>{
+  if(itemStatusFilter==='ALL')return true;
+  if(itemStatusFilter==='PENDING')return ['PENDING','UPLOADED','UNDER_REVIEW','REJECTED'].includes(item.status);
+  return item.status===itemStatusFilter;
+ });
+ const rows=filtered.map(item=>{
+  const owner=item.ownerUserId?personOf(item.ownerUserId):item.ownerRole;
+  const versions=(db.documentVersions||[]).filter(version=>version.itemId===item.id&&!version.deletedAt).sort((a,b)=>num(b.versionNo)-num(a.versionNo));
+  const documentType=(db.documentationTypes||[]).find(type=>type.id===item.documentTypeId),canGenerate=documentType?.source==='GENERATED'&&GENERATABLE_DOCUMENT_CODES.includes(documentType.code);
+  return `<tr><td>${esc(item.stage)}</td><td><strong>${esc(item.documentName)}</strong><small>${esc(item.requirement)} · ${versions.length} version${versions.length===1?'':'s'}</small></td><td>${esc(owner)}</td><td>${item.dueAt?dateLabel(item.dueAt):'Unscheduled'}</td><td>${tag(item.status)}</td><td>${canGenerate?`<button class="cell-action" data-generate-document="${esc(item.id)}" ${isDemo?'':'disabled'}>Generate preview</button>`:''}<button class="cell-action" data-documentation-upload="${esc(item.id)}">Replace / upload</button><button class="cell-action" data-documentation-verify="${esc(item.id)}">Verify</button><button class="cell-action" data-documentation-waive="${esc(item.id)}">Waive</button>${versions.map(version=>`<button class="cell-action" data-document-download="${esc(version.id)}">${version.current?'Download current':'Download'}</button>${businessManager()?`<button class="cell-action" data-document-delete="${esc(version.id)}">Delete</button>`:''}`).join('')}</td></tr>`;
+ }).join('');
+ const grantRows=(db.customerUploadGrants||[]).filter(grant=>grant.projectId===project.id).map(grant=>`<tr><td>${esc(grant.status||'CREATED')}</td><td>${esc(grant.expiresAt?new Date(grant.expiresAt).toLocaleString():'—')}</td><td>${grant.usageCount||0}/${grant.maxUploads}</td><td>${grant.revokedAt?'Revoked':`<button class="cell-action" data-revoke-upload-grant="${esc(grant.id)}">Revoke</button>`}</td></tr>`).join('');
+ openModal(`Documentation · ${lead.customerName||'Project'}`,`Template ${esc(checklist.workflowVersionId||'Unresolved')} · ${esc(checklist.resolutionStatus)}`,`
+ <div class="full info-note"><strong>Readiness:</strong> ${readiness.status==='N/A'?'N/A':readiness.status==='NEEDS_CONFIGURATION'?'NEEDS_CONFIGURATION':`${readiness.percent}% (${readiness.completeRequired}/${readiness.applicableRequired} required)`}</div>
+ <div class="full head-actions"><button class="btn subtle" type="button" data-open-portal-tracking="${esc(project.id)}">Portal tracking</button><button class="btn subtle" type="button" data-open-subsidy-tracking="${esc(project.id)}">Subsidy claims</button></div>
+ <div class="full"><label>Filter status<select name="documentationItemFilter"><option value="ALL" ${itemStatusFilter==='ALL'?'selected':''}>All</option><option value="PENDING" ${itemStatusFilter==='PENDING'?'selected':''}>Pending / rejected</option><option value="VERIFIED" ${itemStatusFilter==='VERIFIED'?'selected':''}>Verified</option><option value="WAIVED" ${itemStatusFilter==='WAIVED'?'selected':''}>Waived</option></select></label></div>
+ ${table(['Stage','Document','Owner','Due','Status','Actions'],rows||'<tr><td colspan="6">No checklist items match this filter.</td></tr>')}
+ <div class="full panel-title">Customer upload grants</div>
+ ${table(['Status','Expires','Usage','Action'],grantRows||'<tr><td colspan="4">No customer upload links created.</td></tr>')}
+ ${items.filter(item=>item.status==='PENDING'||item.status==='REJECTED').length?` <div class="full"><label>Requested checklist item<select name="grantItemIds">${items.filter(item=>item.status==='PENDING'||item.status==='REJECTED').map(item=>`<option value="${esc(item.id)}">${esc(item.documentName)}</option>`).join('')}</select></label>${input('grantExpiryHours','Expiry (hours)',48,'number',true,'min="1" max="168"')}${select('grantChannel','Recipient channel',['COPY_LINK','EMAIL','WHATSAPP'], 'COPY_LINK')}${input('grantMaxUploads','Maximum uploads',10,'number',true,'min="1" max="50"')}<label class="full"><input type="checkbox" name="grantRestrictedAuthorization"> I explicitly authorize restricted identity/bank documents</label></div>`:'<div class="full info-note">No pending or rejected checklist items are eligible for customer upload.</div>'}
+ `,async values=>{
+  documentationItemFilter=values.documentationItemFilter||'ALL';
+  const grantItemIds=String(values.grantItemIds||'').split(',').filter(Boolean);
+  if(grantItemIds.length){
+   if(!isDemo)throw Error('Live public upload grants require a trusted backend and private storage provider.');
+   const restrictedTypes=['Identity','Bank','Address','Aadhaar'];
+   const restrictedItems=(db.checklistItems||[]).filter(item=>grantItemIds.includes(item.id)&&restrictedTypes.some(type=>String(item.documentName||'').toLowerCase().includes(type.toLowerCase())));
+   const result=await createUploadGrant({
+    tenantId:tenantId(),projectId:project.id,allowedItemIds:grantItemIds,
+    expiresInHours:num(values.grantExpiryHours||48),createdBy:uid(),
+    verificationMethod:'OTP',maxUploads:num(values.grantMaxUploads||10),
+    restrictedItemIds:restrictedItems.map(item=>item.id),
+    channel:values.grantChannel||'COPY_LINK',
+    explicitRestrictedAuthorization:values.grantRestrictedAuthorization==='on'
+   });
+   db.customerUploadGrants.push(result.grant);
+   db.uploadGrantEvents.push(createUploadGrantEvent(result.grant.id,'CREATED',{channel:result.grant.channel}));
+   const url=new URL(window.location.href);url.searchParams.set('demo','1');url.searchParams.set('customerUpload',result.token);
+   navigator.clipboard?.writeText(url.toString()).catch(()=>{});
+   saveDemo();
+   toast(`Customer upload link created and copied when clipboard access is available.`);
+  }
+  await initializeProjectDocumentation(project,true);
+  setTimeout(()=>openProjectDocumentation(project),0);
+ },null,'Reconcile checklist');
+}
+function projectSubsidyEvidence(project){
+ const checklist=(db.projectChecklists||[]).find(item=>item.projectId===project.id),itemIds=new Set((db.checklistItems||[]).filter(item=>item.checklistId===checklist?.id).map(item=>item.id));
+ return (db.documentVersions||[]).filter(item=>itemIds.has(item.itemId)&&!item.deletedAt);
+}
+function openProjectSubsidy(project){
+ const claims=(db.subsidyClaims||[]).filter(item=>item.projectId===project.id),lead=leadOf(project.leadId)||{},receipts=db.subsidyReceipts||[];
+ const rows=claims.map(claim=>{
+  const summary=summarizeSubsidyClaim(claim,receipts),status=deriveSubsidyStatus(claim,receipts),claimReceipts=receipts.filter(item=>item.claimId===claim.id).sort((a,b)=>String(b.receivedDate||b.reversedAt||'').localeCompare(String(a.receivedDate||a.reversedAt||'')));
+  return `<tr><td>${esc(claim.schemeCode)}<small>${esc(claim.schemeVersionOrSource||'')}</small></td><td>${esc(claim.eligibilityStatus)}</td><td>${claim.expectedAmount==null?'—':money(claim.expectedAmount)}</td><td>${claim.approvedAmount==null?'—':money(claim.approvedAmount)}</td><td>${money(summary.receivedAmount)}</td><td>${summary.outstandingAmount==null?'Unknown':money(summary.outstandingAmount)}${summary.overpayment?' · Review required':''}</td><td>${tag(status)}</td><td><button class="cell-action" data-edit-subsidy-claim="${esc(claim.id)}">Update</button>${claim.status==='APPROVED'||claim.status==='PARTIALLY_CREDITED'?`<button class="cell-action" data-add-subsidy-receipt="${esc(claim.id)}">Add receipt</button>`:''}</td></tr>${claimReceipts.map(receipt=>`<tr><td colspan="2">${receipt.status==='REVERSED'?'Receipt reversal':'Receipt'} · ${esc(receipt.maskedReference||'No reference')}</td><td>${dateLabel(receipt.receivedDate||receipt.reversedAt)}</td><td>${money(receipt.amount)}</td><td colspan="2">${esc(receipt.reason||receipt.evidenceVersionId||'Evidence recorded')}</td><td>${tag(receipt.status)}</td><td>${receipt.status==='CONFIRMED'&&!(receipts||[]).some(row=>row.receiptId===receipt.id)?`<button class="cell-action" data-reverse-subsidy-receipt="${esc(receipt.id)}">Reverse</button>`:''}</td></tr>`).join('')}`;
+ }).join('');
+ openModal(`Subsidy claims · ${lead.customerName||'Project'}`,'Claims and receipts are separate from invoices and customer payments. Eligibility and amounts are manually verified; no estimate is hardcoded.',`
+ ${claims.length?table(['Scheme / version','Eligibility','Expected estimate','Approved','Received','Outstanding','Status','Action'],rows):'<div class="full info-note">No subsidy claims recorded. Non-subsidy projects do not count as pending claims.</div>'}
+ <div class="full head-actions"><button class="btn primary" type="button" data-new-subsidy-claim="${esc(project.id)}">+ Add scheme claim</button></div>
+ `,async()=>{});
+}
+function openSubsidyClaim(project=null,existing=null){
+ if(!isDemo&&!canManageFinance()){toast('Only authorized managers can update subsidy claims.',true);return}
+ const projects=project?[project]:visible(db.installations||[]);
+ if(!projects.length){toast('Create a project before tracking a subsidy claim.',true);return}
+ const selectedProject=project||projects[0],evidence=projectSubsidyEvidence(selectedProject),lead=leadOf(selectedProject.leadId)||{},source=existing||{eligibilityStatus:'UNKNOWN',status:'NOT_STARTED',currency:'INR'};
+ const statuses=SUBSIDY_CLAIM_STATUSES.filter(status=>!['PARTIALLY_CREDITED','CREDITED'].includes(status));
+ openModal(existing?'Update subsidy claim':'Add subsidy claim','Eligibility and estimate are manually sourced; approval amount must be recorded only from verified authority evidence.',`
+ ${!project?select('projectId','Project',projects.map(item=>({id:item.id,name:`${leadOf(item.leadId)?.customerName||'Project'} · ${fmtKw(item.capacityKw)}`})),selectedProject.id):''}
+ ${input('schemeCode','Scheme code',source.schemeCode||'','text',true)}
+ ${input('schemeVersionOrSource','Scheme version / source',source.schemeVersionOrSource||'','text',true)}
+ ${select('eligibilityStatus','Eligibility',SUBSIDY_ELIGIBILITY,source.eligibilityStatus||'UNKNOWN')}
+ ${textarea('eligibilityBasis','Eligibility basis',source.eligibilityBasis||'')}
+ ${input('eligibilitySource','Eligibility source / URL or reference',source.eligibilitySource||'')}
+ ${input('eligibilityVerifiedAt','Eligibility verified date',source.eligibilityVerifiedAt||'','date')}
+ ${input('expectedAmount','Expected amount (estimate; INR)',source.expectedAmount??'','number')}
+ ${select('status','Claim status',statuses,source.status||'NOT_STARTED')}
+ ${input('submissionDate','Submission date',source.submissionDate||'','date')}
+ ${input('submissionPendingReason','Submission date pending reason',source.submissionPendingReason||'')}
+ ${input('approvedAmount','Externally confirmed approved amount (INR)',source.approvedAmount??'','number')}
+ ${input('approvalDate','Approval date',source.approvalDate||'','date')}
+ ${input('rejectionReason','Rejection reason',source.rejectionReason||'')}
+ ${select('evidenceVersionId','Claim evidence',[{id:'',name:'No evidence selected'},...evidence.map(item=>({id:item.id,name:`${item.filename||item.itemId} · v${item.versionNo}`}))],source.evidenceVersionId||'',false)}
+ `,async values=>{
+  const targetProject=project||projects.find(item=>item.id===values.projectId);
+  if(!targetProject)throw Error('Select a valid project for this subsidy claim.');
+  const targetLead=leadOf(targetProject.leadId)||{},targetEvidence=projectSubsidyEvidence(targetProject);
+  const now=stamp(),claim={
+   ...(existing||{}),tenantId:tenantId(),projectId:targetProject.id,leadId:targetProject.leadId,
+   assignedTo:existing?.assignedTo||targetLead.assignedTo||uid(),schemeCode:values.schemeCode.trim(),
+   schemeVersionOrSource:values.schemeVersionOrSource.trim(),eligibilityStatus:values.eligibilityStatus,
+   eligibilityBasis:values.eligibilityBasis.trim(),eligibilitySource:values.eligibilitySource.trim(),
+   eligibilityVerifiedAt:values.eligibilityVerifiedAt||'',verifiedBy:values.eligibilityStatus==='UNKNOWN'?'':uid(),
+   expectedAmount:values.expectedAmount===''?null:num(values.expectedAmount),
+   approvedAmount:values.approvedAmount===''?null:num(values.approvedAmount),currency:'INR',
+   status:values.status,applicabilityStatus:'APPLICABLE',submissionDate:values.submissionDate||'',submissionPendingReason:values.submissionPendingReason.trim(),
+   approvalDate:values.approvalDate||'',rejectionReason:values.rejectionReason.trim(),
+   evidenceVersionId:values.evidenceVersionId||'',version:num(existing?.version||0)+1,
+   createdAt:existing?.createdAt||now,updatedAt:now,createdBy:existing?.createdBy||uid(),updatedBy:uid()
+  };
+  const validated=validateSubsidyClaim(claim,db.subsidyClaims||[]);
+  if(validated.evidenceVersionId&&!targetEvidence.some(item=>item.id===validated.evidenceVersionId))throw Error('Claim evidence must belong to this project.');
+  await writeRecord('subsidyClaims',validated,existing?.id);
+  openProjectSubsidy(targetProject);
+ });
+ const projectSelect=$('#modal-root [name="projectId"]'),evidenceSelect=$('#modal-root [name="evidenceVersionId"]');
+ if(projectSelect&&evidenceSelect)projectSelect.addEventListener('change',()=>{
+  const selected=projects.find(item=>item.id===projectSelect.value);
+  const options=[{id:'',name:'No evidence selected'},...(selected?projectSubsidyEvidence(selected):[]).map(item=>({id:item.id,name:`${item.filename||item.itemId} · v${item.versionNo}`}))];
+  evidenceSelect.innerHTML=options.map(item=>`<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('');
+ });
+}
+function openSubsidyReceipt(claim){
+ if(!isDemo&&!canManageFinance()){toast('Only authorized managers can record subsidy receipts.',true);return}
+ const project=(db.installations||[]).find(item=>item.id===claim.projectId),evidence=project?projectSubsidyEvidence(project):[];
+ if(!project)throw Error('Project not found for this subsidy claim.');
+ openModal('Record subsidy receipt','Record only an actual receipt supported by same-project evidence. Enter at most the last four reference digits; do not enter bank account numbers.',`
+ ${input('amount','Amount received (INR)','', 'number',true,'min="0.01" step="0.01"')}
+ ${input('receivedDate','Receipt date',today(),'date',true)}
+ ${input('referenceLastFour','Last four reference digits only','','text',false,'maxlength="4" inputmode="numeric" pattern="[0-9]{0,4}"')}
+ ${select('evidenceVersionId','Receipt evidence',evidence.map(item=>({id:item.id,name:`${item.filename||item.itemId} · v${item.versionNo}`})),'',true)}
+ ${input('idempotencyKey','Receipt idempotency key',crypto.randomUUID(),'text',true)}
+ `,async values=>{
+  if(!/^\d{0,4}$/.test(values.referenceLastFour))throw Error('Enter no reference or only its last four digits.');
+  const receipt={
+   tenantId:tenantId(),projectId:claim.projectId,leadId:claim.leadId,assignedTo:claim.assignedTo,
+   claimId:claim.id,amount:num(values.amount),receivedDate:values.receivedDate,
+   maskedReference:values.referenceLastFour?`••••${values.referenceLastFour}`:'',
+   evidenceVersionId:values.evidenceVersionId,idempotencyKey:values.idempotencyKey.trim(),
+   status:'CONFIRMED',recordedBy:uid(),createdAt:stamp()
+  };
+  const validated=validateSubsidyReceipt(receipt,db.subsidyReceipts||[],{
+   claim,evidenceBelongsToProject:(id,projectId,tenant)=>evidence.some(item=>item.id===id)&&projectId===project.id&&tenant===tenantId()
+  });
+  if(validated.duplicate){toast('This receipt was already recorded.');openProjectSubsidy(project);return}
+  await writeRecord('subsidyReceipts',validated,'');
+  const nextStatus=deriveSubsidyStatus(claim,db.subsidyReceipts||[]);
+  await writeRecord('subsidyClaims',{status:nextStatus,version:num(claim.version)+1,updatedAt:stamp(),updatedBy:uid()},claim.id);
+  if(validated.requiresReview)toast('Receipt recorded; overpayment is flagged for review.',true);
+  openProjectSubsidy(project);
+ });
+}
+function projectGenerationSnapshot(project,lead){
+ const quote=(db.quotations||[]).filter(item=>item.leadId===project.leadId&&normalizeQuotationStatus(item.status)==='Accepted').sort((a,b)=>String(b.acceptedAt||b.updatedAt||'').localeCompare(String(a.acceptedAt||a.updatedAt||'')))[0];
+ const survey=(db.surveys||[]).find(item=>item.leadId===project.leadId);
+ const equipment=(project.equipment||[]).map(item=>({brand:item.brand||'',model:item.model||'',serial:item.serial||'',category:item.category||''}));
+ return {
+  customer:{name:lead.customerName||'',address:lead.address||'',phone:lead.phone||''},
+  project:{reference:project.projectNo||project.id,system_type:quote?.systemType||'',capacity_kw:project.capacityKw||'',site_address:project.siteAddress||lead.address||''},
+  electricity:{consumer_number:survey?.consumerNumber||'',discom:survey?.discomId||''},
+  quote:{accepted_version:quote?.version||'',amount:quote?.customerPayable??quote?.price??''},
+  invoice:{reference:(db.invoices||[]).find(item=>item.leadId===project.leadId)?.invoiceNo||''},
+  installer:{legal_name:project.installer||companyName(),address:db.workspace?.companyProfile?.address||''},
+  equipment:{items:equipment},
+  installation:{start_date:project.startDate||'',commissioned_date:project.commissionedAt||''},
+  warranty:{terms:project.warrantyTerms||''}
+ };
+}
+function openDocumentGeneration(itemId){
+ if(!isDemo){toast('Live document generation is unavailable until a trusted renderer and private PDF storage are deployed.',true);return}
+ const item=(db.checklistItems||[]).find(row=>row.id===itemId),checklist=item&&(db.projectChecklists||[]).find(row=>row.id===item.checklistId),project=checklist&&(db.installations||[]).find(row=>row.id===checklist.projectId);
+ if(!item||!project){toast('Project checklist item was not found.',true);return}
+ const type=(db.documentationTypes||[]).find(row=>row.id===item.documentTypeId),templates=(db.documentTemplates||[]).filter(row=>row.documentTypeCode===type?.code&&row.status==='PUBLISHED').sort((a,b)=>num(b.versionNo)-num(a.versionNo));
+ if(!type||type.source!=='GENERATED'||!GENERATABLE_DOCUMENT_CODES.includes(type.code)){toast('Only approved internal generated documents can be previewed.',true);return}
+ if(!templates.length){toast('Publish a generation template for this document type first.',true);return}
+ openModal(`Generate preview · ${item.documentName}`,'This browser-only preview is not saved as a secure PDF and is not an authority approval.',`
+ ${select('generationTemplateId','Published template',templates.map(template=>({id:template.id,name:`${template.name} · v${template.versionNo}`})),templates[0].id)}
+ <div class="full info-note">Missing project data will block generation when the selected template marks it REQUIRED. No official document, application, or approval is created.</div>
+ `,async values=>{
+  const template=templates.find(row=>row.id===values.generationTemplateId);
+  if(!template)throw Error('Select a published template.');
+  const snapshot=projectGenerationSnapshot(project,leadOf(project.leadId)||{});
+  const content=renderDocumentTemplate(template,snapshot);
+  const job=await createGenerationJob({itemId:item.id,template,inputSnapshot:snapshot,requestedBy:uid(),existingJobs:db.generationJobs||[]});
+  if(!db.generationJobs.some(row=>row.id===job.id))db.generationJobs.push({...job,status:'PREVIEW_READY',outputVersionId:null,errors:['Browser preview only; PDF bytes are not persisted.']});
+  saveDemo();
+  openPrintWindow(`${item.documentName} · preview`,`<div class="solar-quotation"><h1>${esc(item.documentName)}</h1><p>${esc(leadOf(project.leadId)?.customerName||'')}</p>${content}<p class="print-disclaimer">INTERNAL PREVIEW — not an authority-issued certificate or approval. Verify all values before use. To keep this document, use Print / Save as PDF; the file will not be uploaded to MySolarDesk.</p></div>`);
+ });
+}
+function openPortalTracking(project){
+ const applications=(db.portalApplications||[]).filter(item=>item.projectId===project.id).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+ const rows=applications.map(application=>{
+  const history=(db.portalStatusEvents||[]).filter(event=>event.applicationId===application.id).sort((a,b)=>String(b.recordedAt||'').localeCompare(String(a.recordedAt||'')));
+  const warnings=portalReadinessWarnings(application,project);
+  return `<tr><td>${esc(application.applicationKind)}</td><td>${esc(application.providerCode||'—')}</td><td>${esc(application.reference||application.referencePendingReason||'Reference pending')}</td><td>${tag(application.status)}</td><td>${application.lastVerifiedAt?dateLabel(application.lastVerifiedAt):'Not verified'}</td><td>${esc(application.source||'MANUAL')}</td><td>${warnings.map(esc).join('<br>')||'—'}</td><td><button class="cell-action" data-edit-portal-application="${esc(application.id)}">Update</button>${application.status==='REJECTED'?`<button class="cell-action" data-resubmit-portal-application="${esc(application.id)}">New attempt</button>`:''}${history.length?`<button class="cell-action" data-view-portal-history="${esc(application.id)}">History (${history.length})</button>`:''}</td></tr>`;
+ }).join('');
+ openModal(`Portal tracking · ${leadOf(project.leadId)?.customerName||'Project'}`,'Manual records only. MySolarDesk does not sign in to, scrape or submit to government portals.',`
+ <div class="full info-note">National Portal, state DISCOM, feasibility, net-meter, inspection and commissioning records are separate. A portal update is not a subsidy receipt. Official portal links are omitted until verified and allowlisted by an administrator.</div>
+ ${table(['Application','Provider','Reference','Status','Last observed','Source','Readiness warnings','Action'],rows||'<tr><td colspan="8">No portal applications recorded.</td></tr>')}
+ <div class="head-actions"><button class="btn primary" type="button" data-new-portal-application="${esc(project.id)}">+ Add manual application</button></div>
+ `,async()=>{});
+}
+function openPortalApplication(project,existing=null,parentAttempt=null){
+ if(!isDemo&&!elevated()){toast('Only authorized project managers can record portal updates.',true);return}
+ const parent=parentAttempt||(existing?.parentApplicationId?db.portalApplications.find(item=>item.id===existing.parentApplicationId):null);
+ const projectChecklist=(db.projectChecklists||[]).find(item=>item.projectId===project.id);
+ const itemIds=new Set((db.checklistItems||[]).filter(item=>item.checklistId===projectChecklist?.id).map(item=>item.id));
+ const evidence=(db.documentVersions||[]).filter(item=>itemIds.has(item.itemId)&&!item.deletedAt);
+ const source=existing||{applicationKind:parent?.applicationKind||'NATIONAL',providerCode:parent?.providerCode||'',status:'NOT_STARTED',source:'MANUAL',submittedAt:'',lastVerifiedAt:today(),revision:0,parentApplicationId:parent?.id||''};
+ openModal(existing?'Update manual portal record':parent?'Create resubmission attempt':'Add manual portal record','Status changes append an immutable event. Evidence must belong to this project.',`
+ ${select('applicationKind','Application kind',PORTAL_APPLICATION_KINDS,source.applicationKind)}
+ ${input('providerCode','Provider code',source.providerCode||'','text',true)}
+ ${input('reference','External reference (if known)',source.reference||'')}
+ ${select('status','Status',PORTAL_STATUSES,source.status||'UNKNOWN')}
+ ${input('submittedAt','Submission date',String(source.submittedAt||'').slice(0,10),'date')}
+ ${input('referencePendingReason','Reason reference is pending',source.referencePendingReason||'')}
+ ${input('lastVerifiedAt','Observed / verified date',String(source.lastVerifiedAt||today()).slice(0,10),'date',true)}
+ ${select('evidenceVersionId','Evidence version',evidence.map(item=>({id:item.id,name:`${item.filename||item.itemId} · v${item.versionNo}`})),source.evidenceVersionId||'',false)}
+ ${textarea('notes','Notes',source.notes||'')}
+ ${input('changeReason','Reason for update / correction',parent?'Resubmission after rejection':existing?'Manual status update':'Initial manual entry','text',Boolean(existing))}
+ `,async values=>{
+  const timestamp=stamp(),application={
+   ...(existing||{}),tenantId:tenantId(),projectId:project.id,applicationKind:values.applicationKind,
+   providerCode:values.providerCode.trim(),reference:values.reference.trim(),status:values.status,assignedTo:existing?.assignedTo||uid(),
+   submittedAt:values.submittedAt||'',referencePendingReason:values.referencePendingReason.trim(),
+   lastVerifiedAt:values.lastVerifiedAt||'',source:'MANUAL',ownerId:existing?.ownerId||uid(),
+   notes:values.notes.trim(),evidenceVersionId:values.evidenceVersionId||'',
+   parentApplicationId:parent?.id||existing?.parentApplicationId||'',
+   revision:num(existing?.revision||0)+1,updatedAt:timestamp,createdAt:existing?.createdAt||timestamp,
+   createdBy:existing?.createdBy||uid()
+  };
+  const checklist=(db.projectChecklists||[]).find(item=>item.projectId===project.id),attributes=checklist?.snapshotAttributes||{};
+  const projectQuote=(db.quotations||[]).find(quote=>quote.id===project.quotationId)||{};
+  const applicability=portalApplicability({
+   schemeCode:attributes.schemeCode||project.schemeCode||projectQuote.schemeCode||'UNKNOWN',
+   systemType:attributes.systemType||project.systemType||projectQuote.systemType||'UNKNOWN',
+   applicationKind:values.applicationKind
+  });
+  application.applicabilityStatus=applicability.status;
+  application.applicabilityReason=applicability.reason;
+  const valid=validatePortalApplication(application,{
+   existingApplications:db.portalApplications||[],
+   evidenceBelongsToProject:(versionId,projectId,tenant)=>evidence.some(version=>version.id===versionId&&tenant===tenantId()&&projectId===project.id),
+   now:new Date()
+  });
+  const applicationId=await writeRecord('portalApplications',valid,existing?.id);
+  const saved={...valid,id:applicationId};
+  const priorStatus=existing?.status||'NOT_STARTED';
+  if(priorStatus!==saved.status||existing){
+   const event=createPortalStatusEvent({...saved,status:priorStatus},saved.status,{
+    actorId:uid(),observedAt:`${values.lastVerifiedAt||today()}T00:00:00.000Z`,
+    recordedAt:timestamp,reason:values.changeReason||'',evidenceVersionId:saved.evidenceVersionId
+   });
+   event.applicationId=applicationId;event.projectId=project.id;event.tenantId=tenantId();event.assignedTo=saved.assignedTo;
+   await writeRecord('portalStatusEvents',event,'');
+  }
+  openPortalTracking(project);
+ });
+}
+function openPortalHistory(applicationId){
+ const events=(db.portalStatusEvents||[]).filter(item=>item.applicationId===applicationId).sort((a,b)=>String(b.recordedAt||'').localeCompare(String(a.recordedAt||'')));
+ openModal('Portal status history','Manual observations are retained as a timeline; corrections do not erase prior events.',table(['From','To','Observed','Recorded','Reason','Actor'],events.map(event=>`<tr><td>${esc(event.fromStatus)}</td><td>${esc(event.toStatus)}</td><td>${dateLabel(event.observedAt)}</td><td>${dateLabel(event.recordedAt)}</td><td>${esc(event.reason||'—')}</td><td>${esc(personOf(event.actorId))}</td></tr>`).join('')||'<tr><td colspan="6">No status events.</td></tr>'),async()=>{});
+}
+let documentationItemFilter='ALL';
+async function renderCustomerUploadPage(token){
+ const hash=await (await import('./customer-upload.js')).sha256Text(token);
+ const grant=(db.customerUploadGrants||[]).find(row=>row.tokenHash===hash);
+ if(!grant){
+  document.body.innerHTML='<main style="max-width:560px;margin:10vh auto;padding:24px;font-family:system-ui"><h1>Upload link unavailable</h1><p>This link is invalid, expired or revoked. Contact the installation company for assistance.</p></main>';return;
+ }
+ try{
+  await exchangeUploadGrant(grant,token);
+  db.uploadGrantEvents.push(createUploadGrantEvent(grant.id,'OPENED',{channel:'PUBLIC_PAGE'}));
+  saveDemo();
+ }catch(error){
+  document.body.innerHTML=`<main style="max-width:560px;margin:10vh auto;padding:24px;font-family:system-ui"><h1>Upload link unavailable</h1><p>${esc(error.message)}</p><p>Contact the installation company for assistance.</p></main>`;return;
+ }
+ const project=(db.installations||[]).find(row=>row.id===grant.projectId);
+ const lead=project?leadOf(project.leadId):null;
+ const items=(db.checklistItems||[]).filter(item=>grant.allowedItemIds.includes(item.id));
+ const markup=` <main style="max-width:680px;margin:24px auto;padding:20px;font-family:system-ui"><h1>${esc(companyName())}</h1><h2>Submit project documents</h2><p>${esc(lead?.customerName||'Customer')} · ${project?fmtKw(project.capacityKw):'Project'} · ${esc(project?.status||'Active')}</p><p>Your documents are used only for this project's documentation. Identity and bank documents are handled with restricted access.</p><form id="customer-upload-form"><label>Verification OTP (demo: 246810)<input name="otp" inputmode="numeric" autocomplete="one-time-code" required></label><label class="full"><input name="consent" type="checkbox" required> I consent to collection and processing of the requested documents for this project.</label>${items.map(item=>{const type=(db.documentationTypes||[]).find(row=>row.id===item.documentTypeId);return `<section style="border:1px solid #ddd;padding:12px;margin-top:12px"><strong>${esc(item.documentName)}</strong><label>File<input name="file_${esc(item.id)}" type="file" accept="${esc((type?.allowedMimeTypes||['application/pdf','image/jpeg','image/png']).join(','))}" required></label></section>`}).join('')}<button class="btn primary" type="submit">Submit securely</button><p id="customer-upload-status"></p></form></main>`;
+ document.body.innerHTML=markup;
+ $('#customer-upload-form').addEventListener('submit',async event=>{
+  event.preventEvent?.();
+  event.preventDefault();
+  const form=new FormData(event.target);
+  try{
+   const verification=await verifyGrantOtp(grant,String(form.get('otp')).trim());
+   if(!verification.verified){Object.assign(grant,verification);saveDemo();throw Error('Incorrect OTP or verification limit reached.')}
+   Object.assign(grant,verification);
+   const consent=finalizeCustomerConsent(grant.id);db.consentRecords.push(consent);
+   for(const item of items){
+    const file=form.get(`file_${item.id}`);
+    if(!(file instanceof File)||file.size<=0)throw Error('A file is required for every requested item.');
+    const type=(db.documentationTypes||[]).find(row=>row.id===item.documentTypeId);
+    const grantCheck=consumeUpload(grant,item.id);
+    if(grantCheck.duplicate)continue;
+    Object.assign(grant,grantCheck.grant);
+    const upload=initiateDocumentUpload(type,{filename:file.name,size:file.size,mime:file.type},grant.tenantId,'customer',DEFAULT_ALLOWED_MIME_TYPES?20*1024*1024:20*1024*1024);
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    validateActualFileSignature(bytes,file.type);
+    const checksum=await sha256Hex(await file.arrayBuffer());
+    let version=finalizeDocumentVersion({...upload,status:'PENDING'},file.type,file.size,checksum,(db.documentVersions||[]).filter(row=>row.itemId===item.id));
+    version={...version,itemId:item.id,attachmentGroupId:`AG-${item.id}`,current:true,source:'CUSTOMER'};
+    db.documentVersions.push(applyScanResult(version,'CLEAN'));
+    const updated=transitionChecklistItem(item,'UPLOAD',{expectedVersion:item.version});
+    updated.status='UNDER_REVIEW';updated.updatedAt=stamp();Object.assign(item,updated);
+   }
+   db.uploadGrantEvents.push(createUploadGrantEvent(grant.id,'SUBMITTED',{itemCount:items.length}));
+   grant.status='SUBMITTED';saveDemo();
+   $('#customer-upload-status').textContent='Documents submitted securely. Reference: '+grant.id;
+   event.target.querySelector('button').disabled=true;
+  }catch(error){$('#customer-upload-status').textContent=error.message||'Submission failed.'}
+ });
+}
 function openInstallation(existing){
  if(!existing){
   const eligible=(db.quotations||[]).filter(quote=>normalizeQuotationStatus(quote.status)==='Accepted').map(quote=>({quote,order:(db.salesOrders||[]).find(item=>item.quotationId===quote.id)})).find(({quote,order})=>order&&bookingAdvanceVerified(associateUnlinkedBookingAdvances(db.payments||[],db.salesOrders||[],quote.leadId,order).map(payment=>({...payment,status:normalizePaymentStatus(payment.status)})),quote.leadId,order,quote));
@@ -2792,14 +3523,156 @@ function exportFinanceReport(){
  for(const payment of visible(db.payments||[]))rows.push(['Payment',payment.invoiceNo||payment.id,leadOf(payment.leadId)?.customerName||'',payment.paymentDate||payment.dueDate||'',normalizePaymentStatus(payment.status),num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)),['Verified','Received','Disbursed'].includes(normalizePaymentStatus(payment.status))?num(payment.totalAmount??num(payment.amount)+num(payment.gstAmount)):0,'',num(payment.gstAmount),payment.paymentMode||'',payment.referenceNo||'']);
  const csv=rows.map(row=>row.map(value=>'"'+String(value??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'})),link=document.createElement('a');link.href=url;link.download=`MySolarDesk_Finance_${today()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),500)
 }
-function mainAction(){const map={dashboard:()=>openLead(),leads:()=>openLead(),followups:()=>openFollowup(),surveys:()=>openFeatureRecord('survey'),quotations:()=>goPage('quotationPreview'),installations:()=>openInstallation(),subsidies:()=>openFeatureRecord('subsidy'),invoices:()=>openInvoice(),payments:()=>openPayment(),loans:()=>openFeatureRecord('loan'),inventory:()=>openFeatureRecord('inventory'),afterSales:()=>openFeatureRecord('amc'),salesTeam:()=>openTeam(),projectTeam:()=>openTeam(),subscription:()=>goPage('subscription')};map[currentPage]?.()}
+function mainAction(){const map={dashboard:()=>openLead(),leads:()=>openLead(),followups:()=>openFollowup(),surveys:()=>openFeatureRecord('survey'),quotations:()=>goPage('quotationPreview'),installations:()=>openInstallation(),subsidies:()=>openSubsidyClaim(),invoices:()=>openInvoice(),payments:()=>openPayment(),loans:()=>openFeatureRecord('loan'),inventory:()=>openFeatureRecord('inventory'),afterSales:()=>openFeatureRecord('amc'),salesTeam:()=>openTeam(),projectTeam:()=>openTeam(),subscription:()=>goPage('subscription')};map[currentPage]?.()}
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=>goPage(b.dataset.page)));
 $('#demo-plan-chooser').addEventListener('click',e=>{const option=e.target.closest('[data-demo-plan]');if(option)chooseDemoPlan(option.dataset.demoPlan)});
 $('#top-avatar').addEventListener('click',()=>goPage('profile'));
 const globalSearchInput=$('#global-search-input'),globalSearchResults=$('#global-search-results');globalSearchInput.addEventListener('input',renderGlobalSearch);globalSearchInput.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){globalSearchResults.querySelector('[data-global-search-type]')?.focus();e.preventDefault()}else if(e.key==='Enter'){globalSearchResults.querySelector('[data-global-search-type]')?.click();e.preventDefault()}else if(e.key==='Escape')closeGlobalSearch()});globalSearchResults.addEventListener('click',e=>{const result=e.target.closest('[data-global-search-type]');if(result)openGlobalSearchResult(result.dataset.globalSearchType,result.dataset.globalSearchId)});document.addEventListener('click',e=>{if(!e.target.closest('#global-search'))closeGlobalSearch()});
+$('#modal-root').addEventListener('click',async e=>{
+ const openSubsidy=e.target.closest('[data-open-subsidy-tracking]');
+ if(openSubsidy){const project=(db.installations||[]).find(item=>item.id===openSubsidy.dataset.openSubsidyTracking);if(project)openProjectSubsidy(project);return}
+ const newSubsidy=e.target.closest('[data-new-subsidy-claim]');
+ if(newSubsidy){const project=(db.installations||[]).find(item=>item.id===newSubsidy.dataset.newSubsidyClaim);if(project)openSubsidyClaim(project);return}
+ const editSubsidy=e.target.closest('[data-edit-subsidy-claim]');
+ if(editSubsidy){const claim=(db.subsidyClaims||[]).find(item=>item.id===editSubsidy.dataset.editSubsidyClaim),project=claim&&(db.installations||[]).find(item=>item.id===claim.projectId);if(project)openSubsidyClaim(project,claim);return}
+ const addSubsidyReceipt=e.target.closest('[data-add-subsidy-receipt]');
+ if(addSubsidyReceipt){const claim=(db.subsidyClaims||[]).find(item=>item.id===addSubsidyReceipt.dataset.addSubsidyReceipt);if(claim)openSubsidyReceipt(claim);return}
+ const reverseSubsidy=e.target.closest('[data-reverse-subsidy-receipt]');
+ if(reverseSubsidy){
+  const receipt=(db.subsidyReceipts||[]).find(item=>item.id===reverseSubsidy.dataset.reverseSubsidyReceipt),project=receipt&&(db.installations||[]).find(item=>item.id===receipt.projectId);
+  if(!receipt||!project)return;
+  if((db.subsidyReceipts||[]).some(item=>item.receiptId===receipt.id)){toast('This receipt already has a reversal.',true);return}
+  const reason=window.prompt('Reason for reversing this receipt:');if(!reason)return;
+  try{
+   const adjustment=reverseSubsidyReceipt(receipt,{reason,reversedBy:uid(),reversedAt:stamp()});
+   await writeRecord('subsidyReceipts',{...adjustment,assignedTo:receipt.assignedTo,recordedBy:uid(),createdAt:stamp()},'');
+   const claim=(db.subsidyClaims||[]).find(item=>item.id===receipt.claimId);
+   if(claim)await writeRecord('subsidyClaims',{status:deriveSubsidyStatus(claim,db.subsidyReceipts||[]),version:num(claim.version)+1,updatedAt:stamp(),updatedBy:uid()},claim.id);
+   openProjectSubsidy(project);
+  }catch(error){toast(error.message||'Unable to reverse receipt.',true)}
+  return;
+ }
+ const openPortals=e.target.closest('[data-open-portal-tracking]');
+ if(openPortals){const project=(db.installations||[]).find(item=>item.id===openPortals.dataset.openPortalTracking);if(project)openPortalTracking(project);return}
+ const newPortal=e.target.closest('[data-new-portal-application]');
+ if(newPortal){const project=(db.installations||[]).find(item=>item.id===newPortal.dataset.newPortalApplication);if(project)openPortalApplication(project);return}
+ const editPortal=e.target.closest('[data-edit-portal-application]');
+ const resubmitPortal=e.target.closest('[data-resubmit-portal-application]');
+ if(editPortal||resubmitPortal){const id=(editPortal||resubmitPortal).dataset.editPortalApplication||(editPortal||resubmitPortal).dataset.resubmitPortalApplication,application=(db.portalApplications||[]).find(item=>item.id===id),project=application&&(db.installations||[]).find(item=>item.id===application.projectId);if(project)openPortalApplication(project,editPortal?application:null,resubmitPortal?application:null);return}
+ const portalHistory=e.target.closest('[data-view-portal-history]');if(portalHistory){openPortalHistory(portalHistory.dataset.viewPortalHistory);return}
+ const generate=e.target.closest('[data-generate-document]');
+ if(generate){openDocumentGeneration(generate.dataset.generateDocument);return}
+ const revoke=e.target.closest('[data-revoke-upload-grant]');
+ if(revoke){
+  if(!isDemo)throw Error('Grant revocation requires the trusted backend.');
+  const grant=(db.customerUploadGrants||[]).find(row=>row.id===revoke.dataset.revokeUploadGrant);
+  if(!grant)return;
+  grant.revokedAt=stamp();grant.status='REVOKED';grant.updatedAt=stamp();
+  db.uploadGrantEvents.push(createUploadGrantEvent(grant.id,'REVOKED',{}));
+  saveDemo();toast('Customer upload link revoked immediately.');closeModal();return;
+ }
+ const download=e.target.closest('[data-document-download]');
+ if(download){
+  const version=(db.documentVersions||[]).find(row=>row.id===download.dataset.documentDownload);
+  if(!version)return;
+  try{
+   const link=createExpiringDownload(version,uid(),300);
+   await createHistory({recordType:'project',recordId:version.itemId,event:'Restricted document download requested',comment:`Version ${version.versionNo}; signed link expires ${link.expiresAt}`});
+   toast(`Signed download expires ${new Date(link.expiresAt).toLocaleTimeString()}. Demo link: ${link.url}`);
+  }catch(error){toast(error.message||'Download unavailable.',true)}
+  return;
+ }
+ const deleteButton=e.target.closest('[data-document-delete]');
+ if(deleteButton){
+  if(!businessManager())return;
+  const reason=window.prompt('Deletion reason:');
+  if(!reason)return;
+  const version=(db.documentVersions||[]).find(row=>row.id===deleteButton.dataset.documentDelete);
+  if(!version)return;
+  if(!isDemo)throw Error('Deletion requires a trusted retention/hold check.');
+  if(version.hold){toast('This version is under legal hold.',true);return}
+  version.deletedAt=stamp();version.deletedBy=uid();version.deletionReason=reason;
+  if(version.current){const item=(db.checklistItems||[]).find(row=>row.id===version.itemId);if(item)item.status='PENDING'}
+  await createHistory({recordType:'project',recordId:version.itemId,event:'Document version deleted',comment:`Version ${version.versionNo}: reason recorded; content metadata retained`});
+  saveDemo();toast('Document version removed after retention checks.');closeModal();return;
+ }
+ const upload=e.target.closest('[data-documentation-upload]');
+ const verify=e.target.closest('[data-documentation-verify]');
+ const waive=e.target.closest('[data-documentation-waive]');
+ if(!upload&&!verify&&!waive)return;
+ const itemId=(upload||verify||waive).dataset.documentationUpload||(upload||verify||waive).dataset.documentationVerify||(upload||verify||waive).dataset.documentationWaive;
+ const item=(db.checklistItems||[]).find(row=>row.id===itemId);
+ if(!item)return;
+ try{
+  let updated,review=null;
+  if(upload){
+   openDocumentUploadModal(item);
+   return;
+  }else if(verify){
+   const version=(db.documentVersions||[]).filter(row=>row.itemId===item.id).sort((a,b)=>num(b.versionNo)-num(a.versionNo)).find(row=>row.current&&row.scanStatus==='CLEAN');
+   if(!version){toast('Only a clean, current uploaded version can be reviewed.',true);return}
+   const decision=window.prompt('Review decision: APPROVE or REJECT','APPROVE')?.trim().toUpperCase();
+   if(!decision)return;
+   let reasonCode='',comment='';
+   if(decision==='REJECT'){
+    reasonCode=window.prompt('Rejection reason code (e.g. BLURRY, WRONG_DOCUMENT, EXPIRED):','BLURRY')?.trim();
+    comment=window.prompt('Required rejection comment:','')?.trim();
+   }
+   review=reviewDocumentVersion(version,decision,reasonCode,comment,uid(),version.versionNo,true);
+   if(isDemo){db.documentReviews.push(review);if(decision==='APPROVE')version.current=true;else version.rejected=true}
+   updated=transitionChecklistItem(item,decision==='APPROVE'?'VERIFY':'REJECTED',{expectedVersion:item.version});
+  }else{
+   const reason=window.prompt('Approved waiver reason:');
+   if(!reason)return;
+   updated=transitionChecklistItem(item,'WAIVE',{expectedVersion:item.version,reason,approver:uid()});
+  }
+  updated.updatedAt=stamp();updated.updatedBy=uid();updated.tenantId=tenantId();
+  if(isDemo){
+   Object.assign(item,updated);saveDemo();
+  }else{
+   if(review)await writeRecord('documentReviews',review,review.id);
+   await writeRecord('checklistItems',updated,item.id);
+   await refresh();
+  }
+  await createHistory({recordType:'project',recordId:item.checklistId,recordItemId:item.id,event:'Checklist item changed',comment:`${item.documentName||item.documentTypeId}: ${updated.status}`});
+  toast(`Checklist item is ${updated.status.toLowerCase().replace('_',' ')}.`);
+  closeModal();
+ }catch(error){toast(error.message||'Unable to update checklist item.',true)}
+});
 $('#page-content').addEventListener('click',e=>{
  const saveCompany=e.target.closest('[data-save-company-profile]');if(saveCompany){saveCompany.disabled=true;saveCompanyProfile().catch(error=>toast(error.message||'Unable to save the company profile.',true)).finally(()=>{if(saveCompany.isConnected)saveCompany.disabled=false});return}
+ const manageTask=e.target.closest('[data-manage-documentation-task]');if(manageTask){const task=(db.documentationTasks||[]).find(item=>item.id===manageTask.dataset.manageDocumentationTask)||deriveDocumentationTasks({projects:visible(db.installations||[]),checklists:db.projectChecklists||[],checklistItems:db.checklistItems||[],portalApplications:db.portalApplications||[],subsidyClaims:db.subsidyClaims||[],existingTasks:db.documentationTasks||[]}).find(item=>item.id===manageTask.dataset.manageDocumentationTask);if(task)openDocumentationTask(task);return}
+ const taskProject=e.target.closest('[data-open-task-project]');if(taskProject){const project=(db.installations||[]).find(item=>item.id===taskProject.dataset.openTaskProject);if(project)openProjectDocumentation(project);return}
+ if(e.target.closest('[data-new-reminder-rule]')){openReminderRule();return}
+ if(e.target.closest('[data-preview-documentation-reminders]')){
+  const tasks=deriveDocumentationTasks({projects:visible(db.installations||[]),checklists:db.projectChecklists||[],checklistItems:db.checklistItems||[],portalApplications:db.portalApplications||[],subsidyClaims:db.subsidyClaims||[],existingTasks:db.documentationTasks||[]});
+  window.__documentationReminderPreview=buildReminderOutbox({rules:db.reminderRules||[],tasks,existingOutbox:db.notificationOutbox||[],tenantId:tenantId()});
+  toast(`${window.__documentationReminderPreview.length} in-app reminder preview${window.__documentationReminderPreview.length===1?'':'s'} ready; nothing was sent.`);
+  render();return
+ }
+ if(e.target.closest('[data-export-documentation-tasks]')){
+  const tasks=deriveDocumentationTasks({projects:visible(db.installations||[]),checklists:db.projectChecklists||[],checklistItems:db.checklistItems||[],portalApplications:db.portalApplications||[],subsidyClaims:db.subsidyClaims||[],existingTasks:db.documentationTasks||[]}).filter(task=>elevated()||task.ownerId===uid());
+  const rows=tasks.map(task=>({projectId:task.projectId,sourceType:task.sourceType,taskKind:task.taskKind,title:task.title,owner:personOf(task.ownerId),dueAt:task.dueAt,status:task.status,priority:task.priority}));
+  const csv=serializeDocumentationCsv(rows,[{key:'projectId',label:'Project'},{key:'sourceType',label:'Source'},{key:'taskKind',label:'Task kind'},{key:'title',label:'Action'},{key:'owner',label:'Owner'},{key:'dueAt',label:'Due date'},{key:'status',label:'Status'},{key:'priority',label:'Priority'}]);
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'})),link=document.createElement('a');link.href=url;link.download=`MySolarDesk_Documentation_Tasks_${today()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),500);return
+ }
+ const openSubsidy=e.target.closest('[data-open-subsidy-claim]');if(openSubsidy){const project=(db.installations||[]).find(item=>item.id===openSubsidy.dataset.openSubsidyClaim);if(project)openProjectSubsidy(project);return}
  const tablePage=e.target.closest('[data-table-page]');if(tablePage){tablePages[tablePage.dataset.tablePage]=Number(tablePage.dataset.pageNumber);render();return}
+ const documentationTabButton=e.target.closest('[data-documentation-tab]');if(documentationTabButton){documentationTab=documentationTabButton.dataset.documentationTab;render();return}
+ if(e.target.closest('[data-new-generation-template]')){openGenerationTemplate();return}
+ const editGenerationTemplate=e.target.closest('[data-edit-generation-template]');if(editGenerationTemplate){openGenerationTemplate((db.documentTemplates||[]).find(item=>item.id===editGenerationTemplate.dataset.editGenerationTemplate));return}
+ const cloneGenerationTemplate=e.target.closest('[data-clone-generation-template]');if(cloneGenerationTemplate){openGenerationTemplate((db.documentTemplates||[]).find(item=>item.id===cloneGenerationTemplate.dataset.cloneGenerationTemplate),true);return}
+ const publishGenerationTemplate=e.target.closest('[data-publish-generation-template]');if(publishGenerationTemplate){const template=(db.documentTemplates||[]).find(item=>item.id===publishGenerationTemplate.dataset.publishGenerationTemplate),type=(db.documentationTypes||[]).find(item=>item.id===template?.documentTypeId);if(template){try{validateDocumentTemplate(template,type);writeRecord('documentTemplates',{...template,status:'PUBLISHED',publishedAt:stamp(),publishedBy:uid(),updatedAt:stamp(),updatedBy:uid()},template.id).then(()=>{toast('Generation template published.');refresh()}).catch(error=>toast(error.message,true))}catch(error){toast(error.message,true)}}return}
+ if(e.target.closest('[data-new-document-type]')){openDocumentType();return}
+ const editDocumentType=e.target.closest('[data-edit-document-type]');if(editDocumentType){openDocumentType((db.documentationTypes||[]).find(item=>item.id===editDocumentType.dataset.editDocumentType));return}
+ const archiveDocumentType=e.target.closest('[data-archive-document-type]');if(archiveDocumentType&&confirm('Archive this document type? It will remain readable in history.')){const type=(db.documentationTypes||[]).find(item=>item.id===archiveDocumentType.dataset.archiveDocumentType);if(type)writeRecord('documentationTypes',{...type,active:false,updatedAt:stamp(),updatedBy:uid()},type.id).then(()=>{toast('Document type archived.');refresh().then(render)}).catch(error=>toast(error.message,true));return}
+ if(e.target.closest('[data-new-workflow]')){openWorkflowTemplate();return}
+ const editWorkflow=e.target.closest('[data-edit-workflow]');if(editWorkflow){openWorkflowTemplate((db.workflowTemplates||[]).find(item=>item.id===editWorkflow.dataset.editWorkflow));return}
+ const addWorkflowRule=e.target.closest('[data-add-workflow-rule]');if(addWorkflowRule){const template=(db.workflowTemplates||[]).find(item=>item.id===addWorkflowRule.dataset.addWorkflowRule);if(template)openWorkflowRule(template);return}
+ const cloneWorkflow=e.target.closest('[data-clone-workflow]');if(cloneWorkflow){openWorkflowTemplate((db.workflowTemplates||[]).find(item=>item.id===cloneWorkflow.dataset.cloneWorkflow),true);return}
+ const archiveWorkflow=e.target.closest('[data-archive-workflow]');if(archiveWorkflow&&confirm('Archive this published workflow? Existing project snapshots are unchanged.')){const template=(db.workflowTemplates||[]).find(item=>item.id===archiveWorkflow.dataset.archiveWorkflow);if(template)writeRecord('workflowTemplates',{...template,lifecycle:'ARCHIVED',updatedAt:stamp(),updatedBy:uid()},template.id).then(()=>{toast('Workflow archived.');refresh().then(render)}).catch(error=>toast(error.message,true));return}
+ const publishWorkflow=e.target.closest('[data-publish-workflow]');if(publishWorkflow){const template=(db.workflowTemplates||[]).find(item=>item.id===publishWorkflow.dataset.publishWorkflow);if(template){try{validateWorkflowTemplate({...template,lifecycle:'PUBLISHED'},db.workflowTemplates||[]);if(!template.effectiveFrom)throw Error('Set an effective-from date before publishing.');const rules=(db.workflowRules||[]).filter(rule=>rule.templateVersionId===template.id);if(!rules.length)throw Error('Add at least one workflow rule before publishing.');writeRecord('workflowTemplates',{...template,lifecycle:'PUBLISHED',publishedAt:stamp(),publishedBy:uid(),updatedAt:stamp(),updatedBy:uid()},template.id).then(()=>{toast('Workflow published. Existing project snapshots remain unchanged.');refresh().then(render)}).catch(error=>toast(error.message,true))}catch(error){toast(error.message,true)}}return}
+ if(e.target.closest('[data-run-documentation-preview]')){window.__documentationPreviewState={state:$('[name="previewState"]')?.value||'Tamil Nadu',discomId:$('[name="previewDiscom"]')?.value||'',customerCategory:$('[name="previewCustomerCategory"]')?.value||'',systemType:$('[name="previewSystemType"]')?.value||'',schemeCode:$('[name="previewSchemeCode"]')?.value||'',capacityKw:num($('[name="previewCapacityKw"]')?.value)};render();return}
  const configTab=e.target.closest('[data-config-tab]');if(configTab){quotationConfigTab=configTab.dataset.configTab;render();return}
  if(e.target.closest('[data-start-quotation]')){openQuote();return}
  if(e.target.closest('[data-qwf-reset]')){if(quotationPreviewState?.dirty&&!confirm('Discard your changes and reset the quotation form?'))return;quotationPreviewState=null;render();return}
@@ -2859,6 +3732,7 @@ $('#page-content').addEventListener('click',e=>{
  const page=e.target.closest('[data-page-go]');if(page){goPage(page.dataset.pageGo);return}
  const action=e.target.closest('[data-act]');if(!action)return;
  const id=action.dataset.id,type=action.dataset.act;
+  if(type==='documentation-installation'){const project=db.installations.find(item=>item.id===id);if(project)openProjectDocumentation(project);return}
  if(type==='new-amc'){openFeatureRecord('amc');return}
  if(type==='new-serviceTicket'){openFeatureRecord('serviceTicket');return}
  const col=type.replace('edit-',''),mapping={lead:['leads',openLead],followup:['followups',openFollowup],quotation:['quotations',record=>openQuotationGenerator(record,normalizeQuotationStatus(record.status)!=='Draft')],installation:['installations',openInstallation],payment:['payments',record=>openPayment({...record,totalAmount:nextPaymentAmountForEdit(record)})],team:['users',openTeam],survey:['surveys',openFeatureRecord],subsidy:['subsidies',openFeatureRecord],loan:['loans',openFeatureRecord],inventory:['inventory',openFeatureRecord],amc:['amcs',openFeatureRecord],serviceTicket:['serviceTickets',openFeatureRecord]};
@@ -2971,5 +3845,11 @@ document.querySelectorAll('[data-login-open]').forEach(button=>button.addEventLi
 $('#login-home').addEventListener('click',()=>{$('#login').classList.add('hidden');$('#public-site').classList.remove('hidden')});
 updatePublicPricing();
 updateSalesLinks();
-if(requestedDemo){$('#demo-banner span').textContent='Sample data only. Changes are saved in this browser. Reset anytime to restore the original demo.';demoInit();const selectedPlan=requestedDemoPlan||normalizePlanId(db.workspace?.plan);applyDemoPlan(selectedPlan);showApp();if(requestedDemoPlan){const url=new URL(window.location.href);url.searchParams.delete('plan');window.history.replaceState({},'',url)}}else $('#public-site').classList.remove('hidden');
+const customerUploadToken=new URLSearchParams(window.location.search).get('customerUpload');
+if(customerUploadToken){
+  $('#public-site').classList.add('hidden');$('#login').classList.add('hidden');$('#app').classList.add('hidden');
+  if(requestedDemo){demoInit();renderCustomerUploadPage(customerUploadToken)}else{
+    document.body.innerHTML='<main style="max-width:560px;margin:10vh auto;padding:24px;font-family:system-ui"><h1>Upload unavailable</h1><p>Live public uploads require a trusted backend. Contact the installation company for assistance.</p></main>';
+  }
+}else if(requestedDemo){$('#demo-banner span').textContent='Sample data only. Changes are saved in this browser. Reset anytime to restore the original demo.';demoInit();const selectedPlan=requestedDemoPlan||normalizePlanId(db.workspace?.plan);applyDemoPlan(selectedPlan);showApp();if(requestedDemoPlan){const url=new URL(window.location.href);url.searchParams.delete('plan');window.history.replaceState({},'',url)}}else $('#public-site').classList.remove('hidden');
 })();
